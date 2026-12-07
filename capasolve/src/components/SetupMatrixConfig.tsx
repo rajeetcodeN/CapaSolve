@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { useAppStore } from "@/lib/store";
 import { SetupMatrixRule } from "@/lib/types";
 import Papa from "papaparse";
+import { getErrorMessage } from "@/lib/utils";
 
 export function SetupMatrixConfig() {
   const {
@@ -125,14 +126,16 @@ export function SetupMatrixConfig() {
       skipEmptyLines: true,
       complete: (results) => {
         try {
-          const parsedRules: SetupMatrixRule[] = (results.data as any[])
+          const parsedRules: SetupMatrixRule[] = (
+            results.data as Array<Record<string, string | undefined>>
+          )
             .filter((row) => row.fromMaterial && row.toMaterial)
             .map((row, idx) => ({
               id: `imported-${Date.now()}-${idx}`,
               fromMaterial: String(row.fromMaterial).trim(),
               toMaterial: String(row.toMaterial).trim(),
               machineGroupId: row.machineGroupId ? String(row.machineGroupId).trim() : undefined,
-              setupTimeMin: Math.max(0, parseInt(row.setupTimeMin) || 15),
+              setupTimeMin: Math.max(0, parseInt(row.setupTimeMin ?? "") || 15),
               description: row.description ? String(row.description).trim() : undefined,
             }));
 
@@ -145,8 +148,8 @@ export function SetupMatrixConfig() {
 
           importSetupMatrixRules(parsedRules);
           if (fileInputRef.current) fileInputRef.current.value = "";
-        } catch (err: any) {
-          toast.error(`Error parsing setup matrix CSV: ${err?.message || "Invalid file"}`);
+        } catch (err) {
+          toast.error(`Error parsing setup matrix CSV: ${getErrorMessage(err) || "Invalid file"}`);
         }
       },
       error: (err) => {

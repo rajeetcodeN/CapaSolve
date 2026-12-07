@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import {
   Factory,
   BarChart3,
@@ -36,7 +36,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useTranslations } from "@/lib/translations";
+import { useTranslations, type TranslationKey } from "@/lib/translations";
 import { useAppStore } from "@/lib/store";
 import { toast } from "sonner";
 import { signOutUser } from "@/lib/auth-service";
@@ -50,15 +50,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ThemeProvider } from "./ThemeProvider";
-import { CommandPalette } from "./CommandPalette";
 import { NotificationCenter } from "./NotificationCenter";
 import { ExportButton } from "./ExportButton";
-import { OnboardingTour } from "./OnboardingTour";
 import { QuickOverviewPopover } from "./QuickOverviewPopover";
+
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const OnboardingTour = lazy(() =>
+  import("./OnboardingTour").then((m) => ({ default: m.OnboardingTour })),
+);
 
 interface NavItem {
   to: string;
-  labelKey: any;
+  labelKey: TranslationKey;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
   customLabel?: string;
@@ -72,17 +77,20 @@ const nav: NavItem[] = [
     labelKey: "nav.gantt",
     icon: Calendar,
     customLabel: "Gantt Timeline",
-    badge: "VISUAL",
   },
   {
     to: "/status",
     labelKey: "nav.orders",
     icon: Activity,
     customLabel: "Production",
-    badge: "LIVE",
   },
-  { to: "/sandbox", labelKey: "nav.gantt", icon: GitBranch, customLabel: "What-If", badge: "AI" },
-  { to: "/shifts", labelKey: "nav.settings", icon: Wrench, customLabel: "Shifts & Maint" },
+  // What-If and Shifts are not wired to the solver yet, so they are only shown in development.
+  ...((import.meta.env.DEV
+    ? [
+        { to: "/sandbox", labelKey: "nav.gantt", icon: GitBranch, customLabel: "What-If" },
+        { to: "/shifts", labelKey: "nav.settings", icon: Wrench, customLabel: "Shifts & Maint" },
+      ]
+    : []) as NavItem[]),
   { to: "/machines", labelKey: "nav.settings", icon: Factory, customLabel: "Machines" },
   { to: "/analytics", labelKey: "nav.analytics", icon: TrendingUp },
   { to: "/pivot", labelKey: "nav.pivot", icon: Factory },
@@ -118,24 +126,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     setDashboardZoom,
   } = useAppStore();
 
-  const isDevUser =
-    role === "DEVELOPER" ||
-    user?.email?.endsWith("@capasolve.com") ||
-    user?.email?.endsWith("@digitalbiz.tech") ||
-    (typeof window !== "undefined" && window.location.search.includes("dev=true"));
-
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     const zoomVal = (dashboardZoom || 90) / 100;
     if (typeof document !== "undefined") {
-      (document.body.style as any).zoom = `${zoomVal}`;
+      (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = `${zoomVal}`;
       document.body.classList.add("dashboard-zoom");
     }
 
     return () => {
       if (typeof document !== "undefined") {
-        (document.body.style as any).zoom = "";
+        (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = "";
         document.body.classList.remove("dashboard-zoom");
       }
     };
@@ -191,17 +193,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const getRoleBadgeInfo = (currentRole: typeof role) => {
     switch (currentRole) {
       case "DEVELOPER":
-        return {
-          label: "Dev Team (Top of Pyramid)",
-          subtitle: "Full Admin Authority & Dev Diagnostics",
-          icon: Terminal,
-        };
+        return { label: "Developer", short: "Dev", icon: Terminal };
       case "ADMIN":
-        return { label: "Administrator Mode", subtitle: "Full plant management", icon: Shield };
+        return { label: "Administrator", short: "Admin", icon: Shield };
       default:
-        return { label: "Guest Mode", subtitle: "Read-only timeline view", icon: User };
+        return { label: "Guest (read-only)", short: "Guest", icon: User };
     }
   };
+  const RoleIcon = getRoleBadgeInfo(role).icon;
 
   const toggleDarkMode = () => {
     if (theme === "dark") {
@@ -215,8 +214,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeProvider>
-      <CommandPalette />
-      <OnboardingTour />
+      <Suspense fallback={null}>
+        <CommandPalette />
+        <OnboardingTour />
+      </Suspense>
 
       <div className="min-h-screen flex bg-background text-foreground transition-colors duration-300">
         {/* 1. LEFT SIDEBAR (Desktop) */}
@@ -280,164 +281,44 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               side="right"
               className="w-[64px] py-1.5 px-0.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 flex flex-col items-center justify-center transition-colors focus:outline-none cursor-pointer"
             />
-            {isDevUser ? (
+            {import.meta.env.DEV ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
-                    className={cn(
-                      "w-[64px] py-1.5 px-0.5 rounded-xl border flex flex-col items-center justify-center transition-colors focus:outline-none cursor-pointer",
-                      role === "DEVELOPER"
-                        ? "border-emerald-500/40 bg-emerald-950/20 text-emerald-400 hover:bg-emerald-950/30 dark:bg-emerald-950/40"
-                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500",
-                    )}
-                    title={getRoleBadgeInfo(role).label}
+                    className="w-[64px] py-1.5 px-0.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 flex flex-col items-center justify-center transition-colors focus:outline-none cursor-pointer"
+                    title={`${getRoleBadgeInfo(role).label} (dev: switch role)`}
                   >
-                    {(() => {
-                      const Icon = getRoleBadgeInfo(role).icon;
-                      return (
-                        <Icon
-                          className={cn(
-                            "h-4 w-4",
-                            role === "DEVELOPER" ? "text-emerald-500 dark:text-emerald-400" : "text-slate-500",
-                          )}
-                        />
-                      );
-                    })()}
-                    <span
-                      className={cn(
-                        "text-[8.5px] font-semibold mt-0.5 tracking-tight uppercase",
-                        role === "DEVELOPER"
-                          ? "text-emerald-600 dark:text-emerald-400 font-bold"
-                          : "text-slate-500",
-                      )}
-                    >
-                      {role === "DEVELOPER" ? "Dev" : role === "ADMIN" ? "Admin" : "Guest"}
+                    <RoleIcon className="h-4 w-4 text-slate-500" />
+                    <span className="text-[8.5px] font-semibold mt-0.5 tracking-tight uppercase">
+                      {getRoleBadgeInfo(role).short}
                     </span>
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-56" side="right" sideOffset={8}>
-                  <DropdownMenuLabel className="text-xs font-semibold text-slate-500 flex items-center justify-between">
-                    <span>Access Role</span>
-                    {role === "DEVELOPER" && (
-                      <span className="text-[9px] bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold">
-                        TOP TIER
-                      </span>
-                    )}
+                <DropdownMenuContent align="start" className="w-48" side="right" sideOffset={8}>
+                  <DropdownMenuLabel className="text-xs font-semibold text-slate-500">
+                    Test as role (dev only)
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-
-                  {/* 1. DEVELOPER ROLE: Top of pyramid, visible ONLY to Developer users */}
-                  {role === "DEVELOPER" && (
+                  {(["ADMIN", "DEVELOPER", "GUEST"] as const).map((r) => (
                     <DropdownMenuItem
-                      onClick={() => {
-                        setRole("DEVELOPER");
-                        toast.success("Developer Mode: Full Top-Tier Admin Authority");
-                      }}
-                      className={cn(
-                        "text-xs py-2 cursor-pointer bg-emerald-950/10 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold mb-1 border border-emerald-800/30 rounded-lg",
-                      )}
+                      key={r}
+                      onClick={() => setRole(r)}
+                      className={cn("text-xs py-2 cursor-pointer", role === r && "font-semibold")}
                     >
-                      <div className="flex items-center justify-between w-full">
-                        <div className="flex items-center gap-2">
-                          <Terminal className="h-3.5 w-3.5 text-emerald-500" />
-                          <div className="flex flex-col">
-                            <span className="font-bold">Dev Team (Top Tier)</span>
-                            <span className="text-[9px] text-emerald-600/80 dark:text-emerald-400/80">
-                              Superadmin + Dev access
-                            </span>
-                          </div>
-                        </div>
-                        <Check className="h-3.5 w-3.5 text-emerald-500" />
-                      </div>
+                      <span className="flex-1">{getRoleBadgeInfo(r).label}</span>
+                      {role === r && <Check className="h-3.5 w-3.5" />}
                     </DropdownMenuItem>
-                  )}
-
-                  {/* 2. ADMINISTRATOR ROLE */}
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setRole("ADMIN");
-                      toast.success("Access role: Admin Mode");
-                    }}
-                    className={cn(
-                      "text-xs py-2 cursor-pointer",
-                      role === "ADMIN" && "bg-slate-100 dark:bg-slate-800 font-semibold",
-                    )}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2">
-                        <Shield className="h-3.5 w-3.5 text-slate-600" />
-                        <div className="flex flex-col">
-                          <span>Administrator</span>
-                          <span className="text-[9px] text-slate-400">
-                            Full plant & team access
-                          </span>
-                        </div>
-                      </div>
-                      {role === "ADMIN" && (
-                        <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />
-                      )}
-                    </div>
-                  </DropdownMenuItem>
-
-                  {/* 3. GUEST ROLE */}
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setRole("GUEST");
-                      toast.success("Access role: Guest Mode");
-                    }}
-                    className={cn(
-                      "text-xs py-2 cursor-pointer",
-                      role === "GUEST" && "bg-slate-100 dark:bg-slate-800 font-semibold",
-                    )}
-                  >
-                    <div className="flex items-center justify-between w-full">
-                      <div className="flex items-center gap-2">
-                        <User className="h-3.5 w-3.5 text-slate-600" />
-                        <div className="flex flex-col">
-                          <span>Guest (View Only)</span>
-                          <span className="text-[9px] text-slate-400">Read-only timeline view</span>
-                        </div>
-                      </div>
-                      {role === "GUEST" && (
-                        <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />
-                      )}
-                    </div>
-                  </DropdownMenuItem>
-
-                  {/* Hidden Dev Team Passcode entry for dev team members */}
-                  {role !== "DEVELOPER" && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => {
-                          const pass = window.prompt("Enter Dev Team Passcode:");
-                          if (pass === "capasolve-dev" || pass === "dev2026") {
-                            setRole("DEVELOPER");
-                            toast.success("Dev Team access unlocked! Top-tier Admin authority active.");
-                          } else if (pass !== null) {
-                            toast.error("Invalid Dev Team passcode.");
-                          }
-                        }}
-                        className="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer py-1 flex items-center gap-1.5 opacity-50 hover:opacity-100 transition-opacity"
-                      >
-                        <Terminal className="h-3 w-3" />
-                        <span>Dev Team Login</span>
-                      </DropdownMenuItem>
-                    </>
-                  )}
+                  ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
               <div
                 className="w-[64px] py-1.5 px-0.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col items-center justify-center text-slate-500 shadow-2xs select-none"
-                title={`${organization?.name || "Manufacturing"} • ${role === "ADMIN" ? "Administrator" : role}`}
+                title={`${organization?.name || "Your organization"} · ${getRoleBadgeInfo(role).label}`}
               >
-                {(() => {
-                  const Icon = getRoleBadgeInfo(role).icon;
-                  return <Icon className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />;
-                })()}
+                <RoleIcon className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <span className="text-[8.5px] font-semibold mt-0.5 tracking-tight uppercase text-slate-700 dark:text-slate-300">
-                  {role === "ADMIN" ? "Admin" : "User"}
+                  {getRoleBadgeInfo(role).short}
                 </span>
               </div>
             )}
@@ -585,79 +466,39 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 <ExportButton />
               </div>
 
-              {/* Interactive Subscription Plan Switcher Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="text-[11px] font-semibold px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none hidden sm:flex">
-                    <Briefcase className="h-3.5 w-3.5 text-slate-500" />
-                    <span>{plan} Plan</span>
-                    <ChevronDown className="h-3 w-3 text-slate-400" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuLabel className="text-xs font-semibold text-slate-500">
-                    Change Subscription Plan
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => handlePlanChange("FREE")}
-                    className={cn(
-                      "text-xs py-2 cursor-pointer",
-                      plan === "FREE" && "bg-slate-100 dark:bg-slate-800 font-semibold",
-                    )}
-                  >
-                    <div className="flex justify-between items-center w-full">
-                      <div className="flex flex-col">
-                        <span>Free Plan</span>
-                        <span className="text-[9px] text-slate-400">
-                          30-day Gantt window constraint
-                        </span>
-                      </div>
-                      {plan === "FREE" && (
-                        <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />
-                      )}
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => handlePlanChange("PRO")}
-                    className={cn(
-                      "text-xs py-2 cursor-pointer",
-                      plan === "PRO" && "bg-slate-100 dark:bg-slate-800 font-semibold",
-                    )}
-                  >
-                    <div className="flex justify-between items-center w-full">
-                      <div className="flex flex-col">
-                        <span>Pro Plan</span>
-                        <span className="text-[9px] text-slate-400">
-                          Unlimited horizons, resource sync
-                        </span>
-                      </div>
-                      {plan === "PRO" && (
-                        <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />
-                      )}
-                    </div>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => handlePlanChange("ENTERPRISE")}
-                    className={cn(
-                      "text-xs py-2 cursor-pointer",
-                      plan === "ENTERPRISE" && "bg-slate-100 dark:bg-slate-800 font-semibold",
-                    )}
-                  >
-                    <div className="flex justify-between items-center w-full">
-                      <div className="flex flex-col">
-                        <span>Enterprise Plan</span>
-                        <span className="text-[9px] text-slate-400">
-                          Multi-machine solver, priority API
-                        </span>
-                      </div>
-                      {plan === "ENTERPRISE" && (
-                        <Check className="h-3.5 w-3.5 text-slate-900 dark:text-white" />
-                      )}
-                    </div>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {/* Plan comes from the server. The switcher exists only in local dev builds for testing plan limits. */}
+              {import.meta.env.DEV ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button className="text-[11px] font-semibold px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 items-center gap-1.5 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none hidden sm:flex">
+                      <Briefcase className="h-3.5 w-3.5 text-slate-500" />
+                      <span>{plan} plan (dev)</span>
+                      <ChevronDown className="h-3 w-3 text-slate-400" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuLabel className="text-xs font-semibold text-slate-500">
+                      Test plan limits
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {(["FREE", "PRO", "ENTERPRISE"] as const).map((p) => (
+                      <DropdownMenuItem
+                        key={p}
+                        onClick={() => handlePlanChange(p)}
+                        className={cn("text-xs py-2 cursor-pointer", plan === p && "font-semibold")}
+                      >
+                        <span className="flex-1">{p}</span>
+                        {plan === p && <Check className="h-3.5 w-3.5" />}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 items-center gap-1.5 hidden sm:flex">
+                  <Briefcase className="h-3.5 w-3.5 text-slate-500" />
+                  Beta (free)
+                </span>
+              )}
 
               {/* User Avatar Menu */}
               <DropdownMenu>
@@ -717,13 +558,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={async () => {
+                      const ok = window.confirm(
+                        language === "de"
+                          ? "Beim Abmelden werden die Daten aus diesem Browser entfernt. Nicht in der Cloud gespeicherte Änderungen gehen verloren. Abmelden?"
+                          : "Signing out removes this workspace from this browser. Changes not saved to the cloud will be lost. Sign out?",
+                      );
+                      if (!ok) return;
                       await signOutUser();
                       setUser(null);
                       setOrganization(null);
                       setRole("GUEST");
-                      toast.success(
-                        language === "de" ? "Erfolgreich abgemeldet." : "Successfully signed out.",
-                      );
+                      toast.success(language === "de" ? "Abgemeldet." : "Signed out.");
                       navigate({ to: "/login" });
                     }}
                     className="text-xs cursor-pointer gap-2 text-destructive focus:text-destructive"

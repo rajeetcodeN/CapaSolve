@@ -29,13 +29,16 @@ import {
 } from "lucide-react";
 import { SetupMatrixConfig } from "@/components/SetupMatrixConfig";
 import { TeamManagement } from "@/components/TeamManagement";
-import { sql } from "@/lib/neon";
-import { cn } from "@/lib/utils";
+import { ApiKeysManager } from "@/components/ApiKeysManager";
+import { WorkspaceDataPanel } from "@/components/WorkspaceDataPanel";
+import { getAccessToken } from "@/lib/neon-auth";
+import { updateProfileServerFn } from "@/lib/account.server";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
     meta: [
-      { title: "Settings & Organization — CapaSolve" },
+      { title: "Settings & Organization | CapaSolve" },
       {
         name: "description",
         content: "Manage your company profile, database synchronization, and support channels.",
@@ -90,8 +93,8 @@ function ManagePage() {
           ? "Vollständiges System-Backup erfolgreich heruntergeladen!"
           : "Full system backup exported and downloaded successfully!",
       );
-    } catch (err: any) {
-      toast.error("Failed to export backup: " + err.message);
+    } catch (err) {
+      toast.error("Failed to export backup: " + getErrorMessage(err));
     }
   };
 
@@ -118,8 +121,8 @@ function ManagePage() {
         } else {
           toast.error(res.error || "Failed to restore backup file.");
         }
-      } catch (err: any) {
-        toast.error("Error reading backup file: " + err.message);
+      } catch (err) {
+        toast.error("Error reading backup file: " + getErrorMessage(err));
       } finally {
         setIsRestoring(false);
       }
@@ -155,44 +158,46 @@ function ManagePage() {
       toast.error("Name cannot be empty.");
       return;
     }
-    if (user) {
-      setUser({
-        ...user,
-        user_metadata: {
-          ...user.user_metadata,
-          full_name: userName,
-        },
-      });
-
-      try {
-        await sql`
-          UPDATE public.profiles
-          SET full_name = ${userName}, updated_at = timezone('utc'::text, now())
-          WHERE id = ${user.id};
-        `;
-      } catch (err) {
-        console.warn("Could not sync profile to Neon backend:", err);
-      }
-
-      toast.success(
-        language === "de"
-          ? "Benutzerprofil erfolgreich aktualisiert!"
-          : "User profile updated successfully!",
-      );
-    } else {
+    if (!user) {
       toast.error("No active user session found to update.");
+      return;
     }
+    const failed =
+      language === "de"
+        ? "Profil konnte nicht gespeichert werden."
+        : "Could not save your profile.";
+    try {
+      const token = await getAccessToken();
+      if (!token) {
+        toast.error("Your session has expired. Please sign in again.");
+        return;
+      }
+      const res = await updateProfileServerFn({ data: { token, fullName: userName.trim() } });
+      if (!res.success) {
+        toast.error(res.error || failed);
+        return;
+      }
+    } catch (err) {
+      console.warn("Profile update failed:", err);
+      toast.error(failed);
+      return;
+    }
+    setUser({
+      ...user,
+      user_metadata: { ...user.user_metadata, full_name: userName.trim() },
+    });
+    toast.success(language === "de" ? "Profil gespeichert." : "Profile saved.");
   };
 
   const handleSendFeedback = (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedbackText.trim()) return;
-    toast.success(
+    window.location.href = `mailto:info@digitalbiz.tech?subject=${encodeURIComponent("CapaSolve beta feedback")}&body=${encodeURIComponent(feedbackText)}`;
+    toast.info(
       language === "de"
-        ? "Vielen Dank! Ihre Rückmeldung wurde an Digital Biz Tech übermittelt."
-        : "Thank you! Your feedback has been sent to Digital Biz Tech.",
+        ? "Ihr E-Mail-Programm wurde mit der Rückmeldung geöffnet. Bitte senden Sie sie dort ab."
+        : "Your email app has opened with your feedback. Send it from there.",
     );
-    setFeedbackText("");
   };
 
   return (
@@ -269,7 +274,7 @@ function ManagePage() {
                 id="profile-role"
                 value={
                   role === "DEVELOPER"
-                    ? "Developer (Dev Team — Top Tier)"
+                    ? "Developer"
                     : role === "ADMIN"
                       ? "Administrator (Full Plant Access)"
                       : "Guest (View Only)"
@@ -302,8 +307,8 @@ function ManagePage() {
                         ? "Passwort-Zurücksetzungs-E-Mail gesendet!"
                         : "Password reset email sent!",
                     );
-                  } catch (err: any) {
-                    toast.error(err.message || "Failed to send reset email.");
+                  } catch (err) {
+                    toast.error(getErrorMessage(err) || "Failed to send reset email.");
                   }
                 }}
                 className="text-xs h-9 px-4 gap-1.5 cursor-pointer rounded-xl border-border hover:bg-accent"
@@ -330,6 +335,7 @@ function ManagePage() {
 
         {/* Block 2: Team Members & Plant Access Management */}
         <TeamManagement />
+        <ApiKeysManager />
 
         {/* Block 3: Cloud Sync Option */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-2xs space-y-4">
@@ -344,10 +350,6 @@ function ManagePage() {
                     : "Backup and restore planning schedules to Neon secure database."}
                 </span>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
-              <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
-              <span>Database Connected</span>
             </div>
           </div>
 
@@ -477,7 +479,7 @@ function ManagePage() {
                 setupTimeMin: Number(setupTime) || 15,
                 description: ruleDesc || `Transition ${fromMat} → ${toMat}`,
               });
-              toast.success("Added setup matrix transition rule!");
+              toast.success("Setup rule added.");
               setRuleDesc("");
             }}
             className="grid grid-cols-1 sm:grid-cols-5 gap-3 pt-1 text-xs"
@@ -550,7 +552,7 @@ function ManagePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {(setupMatrixRules || []).map((r: any) => (
+                {(setupMatrixRules || []).map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-850 text-xs">
                     <td className="p-2.5 font-mono text-slate-900 dark:text-white font-semibold">
                       {r.fromMaterial}
@@ -641,16 +643,6 @@ function ManagePage() {
             </div>
 
             <div className="space-y-4 bg-slate-50/50 dark:bg-slate-850 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 p-3 rounded-xl">
-                <div className="flex items-center gap-2 font-medium">
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-slate-400" />
-                  <span>Row-Level Security (RLS) Active</span>
-                </div>
-                <span className="font-semibold uppercase text-[9px] tracking-wider bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 px-2 py-0.5 rounded-full">
-                  SECURE
-                </span>
-              </div>
-
               <div className="space-y-2 text-xs text-slate-500 pt-1">
                 <div className="flex justify-between items-center py-1 border-b border-slate-200 dark:border-slate-800">
                   <span>Active Orders Count:</span>
@@ -658,23 +650,18 @@ function ManagePage() {
                     {orders.length}
                   </span>
                 </div>
-                <div className="flex justify-between items-center py-1 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex justify-between items-center py-1">
                   <span>Scheduled Step Operations:</span>
                   <span className="font-semibold text-slate-900 dark:text-white font-mono">
                     {processes.length}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center py-1">
-                  <span>System Node Health:</span>
-                  <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 font-semibold font-mono">
-                    <span className="inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
-                    99.98%
                   </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        <WorkspaceDataPanel />
 
         {/* Block 4: Technical Support & Feedback */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-2xs space-y-4">

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -6,6 +6,7 @@ import {
   createRootRouteWithContext,
   useRouter,
   useLocation,
+  useNavigate,
   HeadContent,
   Scripts,
   redirect,
@@ -14,9 +15,11 @@ import { useAppStore } from "@/lib/store";
 import { setupAuthListener } from "@/lib/auth-service";
 
 import { neonAuth } from "@/lib/neon-auth";
+import { isPublicRoute } from "@/lib/auth-guard";
 
 import appCss from "../styles.css?url";
-import AppLayout from "@/components/AppLayout";
+// The app shell is only needed after sign-in, so marketing visitors never download it.
+const AppLayout = lazy(() => import("@/components/AppLayout"));
 import MarketingLayout from "@/components/MarketingLayout";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -81,23 +84,7 @@ function ErrorComponent({ error, reset }: { error: unknown; reset: () => void })
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   beforeLoad: async ({ location }) => {
-    const isPublic = [
-      "/",
-      "/pricing",
-      "/login",
-      "/signup",
-      "/forgot-password",
-      "/reset-password",
-      "/auth/callback",
-      "/about",
-      "/contact",
-      "/privacy",
-      "/security",
-      "/documentation",
-      "/api-reference",
-      "/support",
-      "/terms",
-    ].includes(location.pathname);
+    const isPublic = isPublicRoute(location.pathname);
 
     let user = useAppStore.getState().user;
 
@@ -133,14 +120,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "CapaSolve — Production Scheduling & Capacity Planning SaaS" },
+      { title: "CapaSolve | Production scheduling and capacity planning" },
       {
         name: "description",
         content:
           "Full-stack Finite Capacity Scheduling, ERP Data Cleaning & Shop Floor Execution MES platform.",
       },
       { name: "author", content: "CapaSolve Team" },
-      { property: "og:title", content: "CapaSolve — Industrial Production Scheduling & MES" },
+      { property: "og:title", content: "CapaSolve | Production scheduling and capacity planning" },
       {
         property: "og:description",
         content:
@@ -189,6 +176,20 @@ function RootShell({ children }: { children: React.ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  // `beforeLoad` does not run on the server and is not re-run on hydration, so a direct page
+  // load of a protected route must be guarded here as well.
+  useEffect(() => {
+    if (isPublicRoute(location.pathname)) return;
+    let cancelled = false;
+    neonAuth.getSession().then(({ data }) => {
+      if (!cancelled && !data.session) navigate({ to: "/login" });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname, navigate]);
 
   useEffect(() => {
     const cleanup = setupAuthListener();
@@ -204,6 +205,8 @@ function RootComponent() {
   }, []);
 
   const isKiosk = location.pathname === "/kiosk";
+  const isDocs =
+    location.pathname === "/documentation" || location.pathname.startsWith("/documentation/");
   const isMarketing = [
     "/",
     "/pricing",
@@ -215,7 +218,6 @@ function RootComponent() {
     "/contact",
     "/privacy",
     "/security",
-    "/documentation",
     "/api-reference",
     "/support",
     "/terms",
@@ -224,16 +226,18 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary>
-        {isKiosk ? (
+        {isKiosk || isDocs ? (
           <Outlet />
         ) : isMarketing ? (
           <MarketingLayout>
             <Outlet />
           </MarketingLayout>
         ) : (
-          <AppLayout>
-            <Outlet />
-          </AppLayout>
+          <Suspense fallback={<div className="min-h-screen bg-background" />}>
+            <AppLayout>
+              <Outlet />
+            </AppLayout>
+          </Suspense>
         )}
       </ErrorBoundary>
       <Toaster richColors position="top-right" />

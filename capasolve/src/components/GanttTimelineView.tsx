@@ -15,9 +15,16 @@ import { DatePickerField } from "@/components/ui/date-picker";
 import { useAppStore } from "@/lib/store";
 import { useTranslations } from "@/lib/translations";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SHIFT_1_START, SHIFT_1_END, SHIFT_2_END, WORKING_HOURS_PER_DAY } from "@/lib/types";
+import {
+  SHIFT_1_START,
+  SHIFT_1_END,
+  SHIFT_2_END,
+  WORKING_HOURS_PER_DAY,
+  type Order,
+  type OrderProcess,
+} from "@/lib/types";
 import { parseSOPDate } from "@/lib/scheduler";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   Play,
@@ -101,7 +108,7 @@ export function GanttTimelineView({
   } = store;
 
   // Wrapped actions that enforce role permission:
-  const checkDev = <T extends (...args: any[]) => any>(action: T, errorMsg: string): T => {
+  const checkDev = <T extends (...args: never[]) => unknown>(action: T, errorMsg: string): T => {
     return ((...args: Parameters<T>) => {
       if (role !== "DEVELOPER" && role !== "ADMIN") {
         toast.error(`Access Denied: ${errorMsg}`);
@@ -236,7 +243,8 @@ export function GanttTimelineView({
         return { year: d.getFullYear(), month: d.getMonth(), dayStr: formatDateStr(d) };
       }
     }
-    return { year: 2026, month: 5, dayStr: "2026-06-01" }; // Default June 2026
+    const today = new Date();
+    return { year: today.getFullYear(), month: today.getMonth(), dayStr: formatDateStr(today) };
   }, [slots, processes, orders]);
 
   // Date states synced with currentDate or earliestScheduledDate
@@ -309,8 +317,8 @@ export function GanttTimelineView({
             : `${warnCount} capacity overload warnings detected.`,
         );
       }
-    } catch (err: any) {
-      toast.error(err.message || "Optimization failed.");
+    } catch (err) {
+      toast.error(getErrorMessage(err) || "Optimization failed.");
     } finally {
       setIsOptimizing(false);
     }
@@ -347,7 +355,7 @@ export function GanttTimelineView({
   };
 
   // Check if a process matches current search & status filters
-  const isProcessFiltered = (p: any, order?: any) => {
+  const isProcessFiltered = (p: OrderProcess, order?: Order) => {
     if (selectedStatus && selectedStatus !== "ALL") {
       const execStatus = p.executionStatus || (p.status === "SCHEDULED" ? "PLANNED" : "PLANNED");
       if (
@@ -436,8 +444,11 @@ export function GanttTimelineView({
   const timelineRange = useMemo(() => {
     const scheduled = processes.filter((p) => p.status === "SCHEDULED" && p.scheduledStart);
 
-    let minDate = currentDate ? new Date(currentDate) : new Date(2026, selectedMonth, 1);
-    let maxDate = currentDate ? new Date(currentDate) : new Date(2026, selectedMonth + 1, 0);
+    const fallbackYear = new Date().getFullYear();
+    let minDate = currentDate ? new Date(currentDate) : new Date(fallbackYear, selectedMonth, 1);
+    let maxDate = currentDate
+      ? new Date(currentDate)
+      : new Date(fallbackYear, selectedMonth + 1, 0);
 
     if (scheduled.length > 0) {
       scheduled.forEach((p) => {
@@ -566,7 +577,7 @@ export function GanttTimelineView({
     );
 
     // Simulate schedule slots just like allocateSlotsForProcess to compute the correct endD (handling shift boundaries!)
-    let ptr = new Date(startD.getTime());
+    const ptr = new Date(startD.getTime());
     let remainingMin = activeDragProcess.totalTimeMin;
 
     const localAlignToWorkingHours = (d: Date) => {
@@ -1534,7 +1545,7 @@ export function GanttTimelineView({
                       variant={currentExecStatus === "IN_PROGRESS" ? "default" : "outline"}
                       onClick={() => {
                         store.updateStepExecutionStatus(selectedProcess.id, "IN_PROGRESS");
-                        toast.success("Operation dispatched: RUNNING on shop floor!");
+                        toast.success("Operation started.");
                       }}
                       className={cn(
                         "cursor-pointer text-[11px] h-8 px-1.5 gap-1 font-semibold",
@@ -1569,7 +1580,7 @@ export function GanttTimelineView({
                       variant={currentExecStatus === "COMPLETED" ? "default" : "outline"}
                       onClick={() => {
                         store.updateStepExecutionStatus(selectedProcess.id, "COMPLETED", orderQty);
-                        toast.success("Operation marked DONE!");
+                        toast.success("Operation marked done.");
                       }}
                       className={cn(
                         "cursor-pointer text-[11px] h-8 px-1.5 gap-1 font-semibold",
@@ -1752,7 +1763,7 @@ export function GanttTimelineView({
                           formatDateStr(startD),
                           startD.getHours(),
                         );
-                        toast.success("Updated assigned machine!");
+                        toast.success("Machine changed.");
                       }}
                     >
                       <SelectTrigger className="h-9 cursor-pointer">
@@ -1782,7 +1793,7 @@ export function GanttTimelineView({
                             e.target.value,
                             startD.getHours(),
                           );
-                          toast.success("Rescheduled start date!");
+                          toast.success("Start date changed.");
                         }}
                         className="h-9"
                       />
@@ -1803,7 +1814,7 @@ export function GanttTimelineView({
                             formatDateStr(startD),
                             val,
                           );
-                          toast.success("Rescheduled start hour!");
+                          toast.success("Start hour changed.");
                         }}
                         className="h-9 font-mono"
                       />
@@ -1863,7 +1874,7 @@ export function GanttTimelineView({
                       toast.success(
                         language === "de"
                           ? "Pin aufgehoben (Automatisch)!"
-                          : "Reset process to automatic scheduling!",
+                          : "Step returned to automatic scheduling.",
                       );
                     }}
                     className="w-full border-destructive/30 hover:bg-destructive/10 text-destructive text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer h-9"

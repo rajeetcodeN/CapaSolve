@@ -16,6 +16,7 @@
  * ==============================================================================
  */
 
+import { dayMonthOrder } from "./dateUtils";
 import {
   Machine,
   Order,
@@ -33,6 +34,7 @@ import {
   SHIFT_2_START,
   SHIFT_2_END,
   WORKING_HOURS_PER_DAY,
+  MachineDowntime,
 } from "./types";
 
 /**
@@ -82,7 +84,7 @@ export function parseSOPDate(dateStr: string, timeStr: string): Date {
   const timeClean = (timeStr || "").trim() || "00:00:00";
 
   if (!dateClean) {
-    return new Date("2026-06-01T00:00:00");
+    return startOfToday();
   }
 
   // Handle ISO string with 'T' e.g. "2026-06-01T08:00:00"
@@ -111,9 +113,9 @@ export function parseSOPDate(dateStr: string, timeStr: string): Date {
         month = parseInt(parts[1], 10) - 1;
         day = parseInt(parts[2], 10);
       } else {
-        // DD-MM-YYYY
-        day = parseInt(parts[0], 10);
-        month = parseInt(parts[1], 10) - 1;
+        // DD-MM-YYYY, or MM-DD-YYYY when the second number cannot be a month
+        [day, month] = dayMonthOrder(parseInt(parts[0], 10), parseInt(parts[1], 10));
+        month -= 1;
         year = parseInt(parts[2], 10);
       }
 
@@ -162,12 +164,19 @@ export function parseSOPDate(dateStr: string, timeStr: string): Date {
   if (!isNaN(fallback.getTime())) {
     return fallback;
   }
-  return new Date("2026-06-01T00:00:00");
+  return startOfToday();
+}
+
+/** Used when an SOP date is missing or unreadable, so the step is planned from today. */
+function startOfToday(): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
 }
 
 function formatDate(d: Date): string {
   if (isNaN(d.getTime())) {
-    return "2026-06-01";
+    return formatDate(startOfToday());
   }
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -248,6 +257,11 @@ function alignToWorkingHours(
  * @param scenarioConfig - Optional what-if digital twin scenario configuration
  * @returns Complete calculated ScheduleResult containing hourly slots, warnings, and changeover metrics
  */
+/** Longest single step the solver will place (30 days of continuous work). */
+export const MAX_STEP_MINUTES = 30 * 24 * 60;
+/** Upper bound on hourly slots per solve, so one request can't exhaust memory. */
+export const MAX_TOTAL_SLOTS = 250_000;
+
 export function generateSchedule(
   orders: Order[],
   processes: OrderProcess[],
@@ -263,9 +277,23 @@ export function generateSchedule(
   maxPreponeWeeks = 0,
   setupMatrixRules: SetupMatrixRule[] = [],
   scenarioConfig?: ScenarioConfig,
+  machineDowntimes: MachineDowntime[] = [],
 ): ScheduleResult {
   const warnings: string[] = [];
   const slots: ScheduleSlot[] = [];
+
+  // Planned maintenance per machine as [start, end) in ms, local time, whole days.
+  const downtimeByMachine = new Map<string, Array<[number, number]>>();
+  for (const d of machineDowntimes) {
+    const start = new Date(`${d.startDate}T00:00:00`).getTime();
+    const endDay = new Date(`${d.endDate}T00:00:00`);
+    endDay.setDate(endDay.getDate() + 1);
+    const end = endDay.getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const list = downtimeByMachine.get(d.machineId) ?? [];
+    list.push([start, end]);
+    downtimeByMachine.set(d.machineId, list);
+  }
 
   let effectiveSetterCapacity = globalSetterCapacity;
   let effectiveOperatorCapacity = globalOperatorCapacity;
@@ -296,7 +324,9 @@ export function generateSchedule(
         if (d.getTime() < minTime) {
           minTime = d.getTime();
         }
-      } catch (_) {}
+      } catch (_) {
+        // Ignore orders with unparseable SOP dates.
+      }
     });
     if (minTime !== Infinity) {
       horizonStart = new Date(minTime);
@@ -359,7 +389,10 @@ export function generateSchedule(
     }
   };
 
-  const sortedProcesses = [...processes].map((p) => {
+  // Work on copies: the solver adjusts setup times and dates while it runs, and writing those
+  // back into the caller's objects made setup times drift on every rerun.
+  const sortedProcesses = processes.map((original) => {
+    const p = { ...original };
     const order = orderMap.get(p.orderId);
     let startVal = 0;
     if (order) {
@@ -454,6 +487,24 @@ export function generateSchedule(
   const orderEndTimes = new Map<string, Date>();
 
   // Helper to schedule a single process at a determined start date
+  // Guards against bad input (Infinity, NaN, absurd durations) that would otherwise loop for
+  // millions of hourly slots and freeze the tab or exhaust server memory.
+  const rejectUnschedulableStep = (proc: OrderProcess, minutes: number): boolean => {
+    const tooManySlots = slots.length >= MAX_TOTAL_SLOTS;
+    if (!tooManySlots && Number.isFinite(minutes) && minutes >= 0 && minutes <= MAX_STEP_MINUTES) {
+      return false;
+    }
+    proc.status = "UNSCHEDULED";
+    proc.scheduledStart = null;
+    proc.scheduledEnd = null;
+    warnings.push(
+      tooManySlots
+        ? `Step ${proc.id} skipped: the schedule reached ${MAX_TOTAL_SLOTS} hourly slots.`
+        : `Step ${proc.id} skipped: duration ${minutes} min is invalid or longer than ${MAX_STEP_MINUTES / 60 / 24} days.`,
+    );
+    return true;
+  };
+
   const allocateSlotsForProcess = (proc: OrderProcess, startDate: Date) => {
     const parentOrder = orderMap.get(proc.orderId);
     const currentMaterial = parentOrder?.material || "";
@@ -484,8 +535,10 @@ export function generateSchedule(
     proc.setupTimeMin = effectiveSetupMin;
     proc.totalTimeMin = proc.setupTimeMin + proc.sumV2;
 
+    if (rejectUnschedulableStep(proc, proc.totalTimeMin)) return;
+
     const startIso = new Date(startDate.getTime());
-    let currentPointer = new Date(startDate.getTime());
+    const currentPointer = new Date(startDate.getTime());
     let remainingMin = proc.totalTimeMin;
     let remainingSetupMin = proc.setupTimeMin;
 
@@ -617,6 +670,7 @@ export function generateSchedule(
     const proc = item.p;
     const order = orderMap.get(proc.orderId);
     if (!order) continue;
+    if (rejectUnschedulableStep(proc, proc.totalTimeMin)) continue;
 
     // Calculate parent order SOP start date & time
     const orderSopStart = parseSOPDate(order.sopStartDate, order.sopStartTime);
@@ -656,7 +710,7 @@ export function generateSchedule(
 
     // Helper to find the earliest valid start date/time on a given machine ID
     const findEarliestStartForMachine = (mId: string) => {
-      let tempStart = new Date(earliestStart.getTime());
+      const tempStart = new Date(earliestStart.getTime());
       let searchIterations = 0;
       const targetMGroupId = machineToGroupMap.get(mId) || "";
 
@@ -673,7 +727,7 @@ export function generateSchedule(
         }
 
         alignToWorkingHours(tempStart, allowWeekends, dailyCapacities);
-        let testPointer = new Date(tempStart.getTime());
+        const testPointer = new Date(tempStart.getTime());
         let remainingMin = totalTimeMin;
         let remainingSetupMin = proc.setupTimeMin;
         let conflict = false;
@@ -688,6 +742,16 @@ export function generateSchedule(
           if (dailyCapacities?.[dateStr]?.isHoliday) {
             conflict = true;
             break;
+          }
+
+          // 0. Planned maintenance on this machine
+          const downtimes = downtimeByMachine.get(mId);
+          if (downtimes) {
+            const currentMs = testPointer.getTime();
+            if (downtimes.some(([from, to]) => currentMs >= from && currentMs < to)) {
+              conflict = true;
+              break;
+            }
           }
 
           // 0a. Machine breakdown constraint check
@@ -948,7 +1012,7 @@ export function generateSchedule(
         .join(" + ");
 
       warningsSet.add(
-        `Operator overload — Shop-wide | ${timeIntervalStr}\n` +
+        `Operator overload, whole shop | ${timeIntervalStr}\n` +
           `Demanded: ${demandedMinutes.toFixed(0)} operator-min | Available: ${processCapMin.toFixed(0)} operator-min (${dayCap.process}% capacity) | Load: ${loadPct}%\n` +
           `Orders involved: ${ordersInvolvedStr}`,
       );
@@ -1038,9 +1102,11 @@ export function generateSchedule(
   const totalSetupMinutesSaved = Math.max(0, baselineSetupTotalMinutes - actualSetupTotalMinutes);
   const totalChangeoverMinutes = actualSetupTotalMinutes;
 
+  const scheduledById = new Map(sortedProcesses.map(({ p }) => [p.id, p]));
   return {
     slots,
-    warnings: Array.from(warningsSet),
+    warnings: [...warnings, ...warningsSet],
+    processes: processes.map((original) => scheduledById.get(original.id) ?? original),
     totalSetupMinutesSaved,
     totalChangeoverMinutes,
   };

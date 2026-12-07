@@ -123,7 +123,7 @@ export const CreateStepModal: React.FC<CreateStepModalProps> = ({
               >
                 {machines.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.id} — {m.name}
+                    {m.id} · {m.name}
                   </option>
                 ))}
               </select>

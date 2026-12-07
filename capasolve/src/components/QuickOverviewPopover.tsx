@@ -18,7 +18,8 @@ import {
   BookOpen,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
-import { useLocation, useNavigate, Link } from "@tanstack/react-router";
+import { useLocation, useNavigate, Link, type LinkProps } from "@tanstack/react-router";
+import { LEGACY_HASH_TO_SLUG } from "@/docs/navigation";
 
 interface ContextGuide {
   badge: string;
@@ -33,7 +34,7 @@ interface ContextGuide {
   proTip?: string;
   quickLink?: {
     label: string;
-    to: string;
+    to: NonNullable<LinkProps["to"]>;
   };
 }
 
@@ -55,7 +56,7 @@ const CONTEXT_GUIDES: Record<string, ContextGuide> = {
         icon: SlidersHorizontal,
         title: "CSV Auto-Detection",
         description:
-          "Intelligent column parser detects Order IDs, quantities, setup times (R), and cycle times (M) from ERP/Excel files.",
+          "The column parser detects Order IDs, quantities, setup times (R), and cycle times (M) from ERP/Excel files.",
       },
       {
         icon: CalendarClock,
@@ -196,10 +197,6 @@ const CONTEXT_GUIDES: Record<string, ContextGuide> = {
       },
     ],
     proTip: "Machines in the same group share operation routing rules automatically.",
-    quickLink: {
-      label: "Define Operating Shifts",
-      to: "/shifts",
-    },
   },
   "/shifts": {
     badge: "Plant Calendars",
@@ -416,8 +413,10 @@ export function QuickOverviewPopover({
 
           <div className="flex items-center justify-between text-[11px] pt-1 px-0.5">
             <Link
-              to="/documentation"
-              hash={guide.docAnchor}
+              to="/documentation/$slug"
+              params={{
+                slug: (guide.docAnchor && LEGACY_HASH_TO_SLUG[guide.docAnchor]) || "overview",
+              }}
               onClick={() => setOpen(false)}
               className="text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
             >
@@ -430,7 +429,7 @@ export function QuickOverviewPopover({
                 type="button"
                 onClick={() => {
                   setOpen(false);
-                  navigate({ to: guide.quickLink!.to as any });
+                  navigate({ to: guide.quickLink!.to });
                 }}
                 className="text-muted-foreground hover:text-foreground flex items-center gap-0.5 cursor-pointer transition-colors"
               >

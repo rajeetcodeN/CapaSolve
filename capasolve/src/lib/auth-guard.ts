@@ -32,6 +32,7 @@ export const PUBLIC_ROUTES = [
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/auth/callback",
   "/about",
   "/contact",
   "/privacy",
@@ -43,5 +44,8 @@ export const PUBLIC_ROUTES = [
 ];
 
 export function isPublicRoute(pathname: string): boolean {
+  if (pathname === "/documentation" || pathname.startsWith("/documentation/")) {
+    return true;
+  }
   return PUBLIC_ROUTES.includes(pathname);
 }

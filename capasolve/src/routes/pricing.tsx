@@ -10,149 +10,100 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useTranslations } from "@/lib/translations";
-import { Check, HelpCircle, ChevronDown, MessageSquare } from "lucide-react";
+import { Check, HelpCircle, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/pricing")({
   head: () => ({
     meta: [
-      { title: "Pricing Tiers — CapaSolve" },
+      { title: "Pricing | CapaSolve" },
       {
         name: "description",
-        content: "Select a plan tailored to your factory capacity and optimization needs.",
+        content: "CapaSolve is free while it is in beta. There is no billing.",
       },
     ],
   }),
   component: PricingPage,
 });
 
+const text = {
+  en: {
+    title: "Free during the beta",
+    subtitle:
+      "CapaSolve is in beta. Every workspace has the full product, and there is no billing and no payment details to enter.",
+    cardTitle: "Beta",
+    cardDesc: "Everything that is in the product today.",
+    price: "Free",
+    period: "while in beta",
+    cta: "Create a workspace",
+    features: "Included",
+    items: [
+      "Finite-capacity scheduling for your orders and machines",
+      "Gantt, monthly and capacity views",
+      "Cloud save for your plan, shared with your team",
+      "Team invitations with Admin, Developer and Guest roles",
+      "REST API keys",
+      "Email support at info@digitalbiz.tech",
+    ],
+    faqTitle: "Questions",
+    faqs: [
+      {
+        q: "Will I be charged when the beta ends?",
+        a: "No. There is no billing in CapaSolve, and we do not ask for payment details. If paid plans are introduced, we will tell you first, and nothing is charged unless you choose a plan.",
+      },
+      {
+        q: "What can each role do?",
+        a: "Admins manage the workspace and team invitations. Developers edit orders, machines and capacity, and run the scheduler. Guests can view the plan but not change it.",
+      },
+      {
+        q: "Can I take my data with me?",
+        a: "Yes. Admins can export the workspace as a JSON file from Settings at any time, and can delete the workspace there too.",
+      },
+    ],
+  },
+  de: {
+    title: "Kostenlos während der Beta",
+    subtitle:
+      "CapaSolve ist in der Beta. Jeder Arbeitsbereich hat den vollen Funktionsumfang, ohne Abrechnung und ohne Zahlungsdaten.",
+    cardTitle: "Beta",
+    cardDesc: "Alles, was das Produkt heute kann.",
+    price: "Kostenlos",
+    period: "während der Beta",
+    cta: "Arbeitsbereich anlegen",
+    features: "Enthalten",
+    items: [
+      "Planung mit begrenzter Kapazität für Ihre Aufträge und Maschinen",
+      "Gantt-, Monats- und Kapazitätsansichten",
+      "Cloud-Speicherung des Plans, geteilt mit Ihrem Team",
+      "Team-Einladungen mit den Rollen Admin, Entwickler und Gast",
+      "REST-API-Schlüssel",
+      "E-Mail-Support unter info@digitalbiz.tech",
+    ],
+    faqTitle: "Fragen",
+    faqs: [
+      {
+        q: "Wird mir nach der Beta etwas berechnet?",
+        a: "Nein. CapaSolve hat keine Abrechnung, und wir fragen keine Zahlungsdaten ab. Falls es später kostenpflichtige Tarife gibt, informieren wir Sie vorher, und es wird nur etwas berechnet, wenn Sie einen Tarif wählen.",
+      },
+      {
+        q: "Was darf welche Rolle?",
+        a: "Admins verwalten den Arbeitsbereich und Einladungen. Entwickler bearbeiten Aufträge, Maschinen und Kapazitäten und starten die Planung. Gäste können den Plan ansehen, aber nicht ändern.",
+      },
+      {
+        q: "Kann ich meine Daten mitnehmen?",
+        a: "Ja. Admins können den Arbeitsbereich jederzeit unter Einstellungen als JSON-Datei exportieren und ihn dort auch löschen.",
+      },
+    ],
+  },
+};
+
 function PricingPage() {
   const { language } = useTranslations();
-  const [billingInterval, setBillingInterval] = useState<"monthly" | "annually">("monthly");
-
-  // FAQ toggle state
   const [openFaq, setOpenFaq] = useState<number | null>(null);
-
-  const toggleFaq = (index: number) => {
-    setOpenFaq(openFaq === index ? null : index);
-  };
-
-  // Pricing English & German dictionary
-  const text = {
-    en: {
-      title: "Simple, Tailored Pricing",
-      subtitle:
-        "Flexible subscription plans designed to scale with your production capacity and team size.",
-      monthly: "Monthly Billing",
-      annually: "Annual Billing (Save 20%)",
-      freeTitle: "Free Trial",
-      freeDesc: "Experience automated constraint scheduling for your plant.",
-      freePrice: "Free",
-      freePeriod: "for 30 days",
-      freeCTA: "Start Free Trial",
-      proTitle: "Growth Pro",
-      proDesc: "For scaling factories requiring full integration and collaboration.",
-      proPrice: "Flexible",
-      proPeriod: "tailored to your scale",
-      proCTA: "Request Quote",
-      entTitle: "Enterprise",
-      entDesc: "For multi-site manufacturers needing custom models and compliance.",
-      entPrice: "Custom",
-      entPeriod: "dedicated agreement",
-      entCTA: "Contact Sales",
-      popular: "Most Popular",
-
-      // Features
-      features: "Included Features",
-      fHorizon: "1-Month optimization horizon",
-      fHorizonUn: "Unlimited scheduling horizon",
-      fDevSeat: "1 Developer seat",
-      fTeamSeats: "Up to 5 Team seats",
-      fAllSeats: "Unlimited Team seats",
-      fConstraints: "1 Constraint",
-      fAdvConstraints: "Advanced constraint rules",
-      fCloudSync: "Cloud storage integration",
-      fAPI: "API access & webhooks",
-      fSupport: "Standard email support",
-      fPrioritySupport: "24/7 Priority support",
-      fSLA: "Dedicated SLA & hosting",
-
-      // Compare Title
-      compareTitle: "Detailed Plan Comparison",
-      faqTitle: "Frequently Asked Questions",
-
-      // FAQs
-      q1: "What counts as a 'Developer' vs an 'Admin' seat?",
-      a1: "Developers are users who can modify order spreadsheets, run the optimization engine, and change machine capacity ceilings. Admins can manage team invitations, switch plans, and configure billing. Guests are read-only and do not consume paid seats.",
-      q2: "How is the Growth Pro plan priced?",
-      a2: "Our pricing is flexible and scales based on the number of active machines and production lines in your facility. This ensures small machine shops pay a fraction of what large industrial assembly plants pay. Contact us to receive a custom proposal.",
-      q3: "Can we test the role access system during the trial?",
-      a3: "Yes! The free trial includes full access to the role simulation. You can switch between Admin, Developer, and Guest roles at any time in the sidebar of the workspace to experience the access control system first-hand.",
-    },
-    de: {
-      title: "Einfache, maßgeschneiderte Tarife",
-      subtitle:
-        "Flexible Abonnements, die sich an Ihre Produktionskapazität und Teamgröße anpassen.",
-      monthly: "Monatliche Abrechnung",
-      annually: "Jährliche Abrechnung (20% Jährlich Sparen)",
-      freeTitle: "Kostenloser Test",
-      freeDesc: "Erleben Sie die automatisierte Restriktionsplanung für Ihr Werk.",
-      freePrice: "Kostenlos",
-      freePeriod: "für 30 Tage",
-      freeCTA: "Kostenlos testen",
-      proTitle: "Wachstum Pro",
-      proDesc:
-        "Für wachsende Fabriken, die eine vollständige Integration und Zusammenarbeit benötigen.",
-      proPrice: "Flexibel",
-      proPeriod: "an Ihre Größe angepasst",
-      proCTA: "Angebot anfordern",
-      entTitle: "Enterprise",
-      entDesc: "Für Hersteller mit mehreren Standorten, die kundenspezifische Modelle benötigen.",
-      entPrice: "Individuell",
-      entPeriod: "eigener Vertrag",
-      entCTA: "Vertrieb kontaktieren",
-      popular: "Beliebtest",
-
-      // Features
-      features: "Enthaltene Funktionen",
-      fHorizon: "1 Monat Optimierungsfenster",
-      fHorizonUn: "Unbegrenztes Optimierungsfenster",
-      fDevSeat: "1 Entwickler-Zugang",
-      fTeamSeats: "Bis zu 5 Team-Zugänge",
-      fAllSeats: "Unbegrenzte Team-Zugänge",
-      fConstraints: "1 Restriktion",
-      fAdvConstraints: "Erweiterte Planungsregeln",
-      fCloudSync: "Cloud-Speicher-Integration",
-      fAPI: "API-Zugang & Webhooks",
-      fSupport: "Standard-E-Mail-Support",
-      fPrioritySupport: "24/7 Prioritäts-Support",
-      fSLA: "Eigenes SLA & Hosting",
-
-      // Compare Title
-      compareTitle: "Detaillierter Tarifvergleich",
-      faqTitle: "Häufig gestellte Fragen",
-
-      // FAQs
-      q1: "Was ist der Unterschied zwischen einem Entwickler- und einem Admin-Zugang?",
-      a1: "Entwickler sind Benutzer, die Aufträge bearbeiten, die Optimierung starten und Kapazitäten ändern können. Admins verwalten Teameinladungen, Abonnements und Abrechnungen. Gäste haben Lesezugriff und benötigen keine kostenpflichtigen Lizenzen.",
-      q2: "Wie berechnet sich der Preis für den Wachstum Pro Tarif?",
-      a2: "Unsere Preise sind flexibel und richten sich nach der Anzahl der aktiven Maschinen und Produktionslinien in Ihrem Werk. So zahlen kleine Werkstätten nur einen Bruchteil dessen, was große Montagewerke zahlen. Kontaktieren Sie uns für ein Angebot.",
-      q3: "Können wir das Rollen-Zugriffssystem während des Tests ausprobieren?",
-      a3: "Ja! Der kostenlose Test beinhaltet den vollen Zugriff auf die Rollensimulation. Sie können in der Sidebar des Arbeitsbereichs jederzeit zwischen Admin, Entwickler und Gast wechseln, um die Berechtigungen live zu testen.",
-    },
-  };
-
   const str = language === "de" ? text.de : text.en;
 
-  const faqItems = [
-    { q: str.q1, a: str.a1 },
-    { q: str.q2, a: str.a2 },
-    { q: str.q3, a: str.a3 },
-  ];
-
   return (
-    <div className="space-y-16 max-w-6xl mx-auto py-12 px-6">
-      {/* Page Header */}
+    <div className="space-y-16 max-w-4xl mx-auto py-12 px-6">
       <div className="text-center space-y-4">
         <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-foreground">
           {str.title}
@@ -162,135 +113,44 @@ function PricingPage() {
         </p>
       </div>
 
-      {/* Cards Grid */}
-      <div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
-        {/* Free Plan */}
-        <Card className="border border-border/60 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow relative bg-card/60">
-          <CardHeader className="space-y-1">
-            <CardTitle className="text-xl font-bold">{str.freeTitle}</CardTitle>
-            <CardDescription className="text-xs min-h-[32px]">{str.freeDesc}</CardDescription>
-            <div className="pt-4 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold tracking-tight">{str.freePrice}</span>
-              <span className="text-xs text-muted-foreground">/ {str.freePeriod}</span>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 flex-grow border-t border-border/40 pt-6">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {str.features}
-            </h4>
-            <ul className="space-y-2 text-xs">
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fHorizon}
+      <Card className="border border-border/60 shadow-sm bg-card/60 max-w-md mx-auto">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-xl font-bold">{str.cardTitle}</CardTitle>
+          <CardDescription className="text-xs">{str.cardDesc}</CardDescription>
+          <div className="pt-4 flex items-baseline gap-1">
+            <span className="text-4xl font-extrabold tracking-tight">{str.price}</span>
+            <span className="text-xs text-muted-foreground">{str.period}</span>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 border-t border-border/40 pt-6">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            {str.features}
+          </h2>
+          <ul className="space-y-2 text-xs">
+            {str.items.map((item) => (
+              <li key={item} className="flex items-start gap-2 text-foreground/80">
+                <Check className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" /> {item}
               </li>
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fConstraints}
-              </li>
-            </ul>
-          </CardContent>
-          <CardFooter className="pt-2">
-            <Button asChild className="w-full text-xs cursor-pointer" variant="outline">
-              <Link to="/signup">{str.freeCTA}</Link>
-            </Button>
-          </CardFooter>
-        </Card>
+            ))}
+          </ul>
+        </CardContent>
+        <CardFooter className="pt-2">
+          <Button asChild className="w-full text-xs cursor-pointer">
+            <Link to="/signup">{str.cta}</Link>
+          </Button>
+        </CardFooter>
+      </Card>
 
-        {/* Enterprise Plan */}
-        <Card className="border border-border/60 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow relative bg-card/60">
-          <CardHeader className="space-y-1">
-            <CardTitle className="text-xl font-bold">{str.entTitle}</CardTitle>
-            <CardDescription className="text-xs min-h-[32px]">{str.entDesc}</CardDescription>
-            <div className="pt-4 flex items-baseline gap-1">
-              <span className="text-4xl font-extrabold tracking-tight">{str.entPrice}</span>
-              <span className="text-xs text-muted-foreground">/ {str.entPeriod}</span>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 flex-grow border-t border-border/40 pt-6">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-              {str.features}
-            </h4>
-            <ul className="space-y-2 text-xs">
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fHorizonUn}
-              </li>
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fAllSeats}
-              </li>
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fAdvConstraints}
-              </li>
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fCloudSync}
-              </li>
-              <li className="flex items-center gap-2 text-foreground/80">
-                <Check className="h-3.5 w-3.5 text-primary shrink-0" /> {str.fAPI}
-              </li>
-            </ul>
-          </CardContent>
-          <CardFooter className="pt-2">
-            <Button asChild className="w-full text-xs cursor-pointer" variant="outline">
-              <Link to="/signup">{str.entCTA}</Link>
-            </Button>
-          </CardFooter>
-        </Card>
-      </div>
-
-      {/* Comparison Grid Table */}
-      <div className="space-y-6 pt-8 hidden sm:block">
-        <h3 className="text-xl font-bold tracking-tight text-center">{str.compareTitle}</h3>
-        <div className="border border-border/80 rounded-xl overflow-hidden shadow-sm">
-          <table className="w-full border-collapse text-left text-xs bg-card">
-            <thead>
-              <tr className="bg-muted/50 border-b border-border font-bold">
-                <th className="p-4 w-1/3">Feature</th>
-                <th className="p-4 w-1/3">Free</th>
-                <th className="p-4 w-1/3">Enterprise</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              <tr>
-                <td className="p-4 font-semibold">Optimization horizon</td>
-                <td className="p-4 text-muted-foreground">30 Days (1 month)</td>
-                <td className="p-4 text-foreground">Unlimited</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold">Developer seats included</td>
-                <td className="p-4 text-muted-foreground">1 Dev</td>
-                <td className="p-4 text-foreground">Unlimited</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold">Constraint-based Scheduling</td>
-                <td className="p-4 text-muted-foreground">Basic limits</td>
-                <td className="p-4 text-foreground">Custom constraints</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold">Neon cloud sync</td>
-                <td className="p-4 text-muted-foreground">No</td>
-                <td className="p-4 text-foreground">Yes</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold">API integrations</td>
-                <td className="p-4 text-muted-foreground">No</td>
-                <td className="p-4 text-foreground">Yes</td>
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold">Dedicated deployment</td>
-                <td className="p-4 text-muted-foreground">No</td>
-                <td className="p-4 text-foreground">Yes (SLA active)</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* FAQs Section */}
-      <div className="space-y-6 max-w-3xl mx-auto pt-8">
-        <h3 className="text-xl font-bold tracking-tight text-center">{str.faqTitle}</h3>
-        <div className="divide-y divide-border/60 border rounded-xl overflow-hidden bg-card shadow-sm">
-          {faqItems.map((faq, idx) => (
-            <div key={idx} className="bg-background">
+      <div className="space-y-4">
+        <h2 className="text-xl font-bold text-center">{str.faqTitle}</h2>
+        <div className="border border-border/60 rounded-xl divide-y divide-border/40 overflow-hidden">
+          {str.faqs.map((faq, idx) => (
+            <div key={faq.q} className="bg-background">
               <button
-                onClick={() => toggleFaq(idx)}
-                className="w-full flex items-center justify-between p-5 text-left text-xs font-bold text-foreground hover:bg-muted/10 transition-colors outline-none cursor-pointer"
+                type="button"
+                onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                aria-expanded={openFaq === idx}
+                className="w-full flex items-center justify-between p-5 text-left text-xs font-bold text-foreground hover:bg-muted/10 transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2">
                   <HelpCircle className="h-4 w-4 text-primary shrink-0" />
@@ -304,34 +164,13 @@ function PricingPage() {
                 />
               </button>
               {openFaq === idx && (
-                <div className="p-5 pt-0 text-xs text-muted-foreground leading-relaxed border-t border-border/20 bg-muted/5 animate-fade-in">
+                <div className="p-5 pt-0 text-xs text-muted-foreground leading-relaxed">
                   {faq.a}
                 </div>
               )}
             </div>
           ))}
         </div>
-      </div>
-
-      {/* Custom Quote Request Banner */}
-      <div className="bg-primary/5 border border-primary/20 p-6 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-6 max-w-4xl mx-auto mt-8">
-        <div className="flex gap-4 items-start text-left">
-          <div className="p-3 bg-primary/10 rounded-full text-primary shrink-0">
-            <MessageSquare className="h-5 w-5" />
-          </div>
-          <div>
-            <h4 className="font-bold text-sm text-foreground">
-              Need a custom integration or have more than 50 machines?
-            </h4>
-            <p className="text-xs text-muted-foreground mt-1 leading-normal">
-              Our engineering team builds custom constraint solver rules to model specific factory
-              flows, parent orders, and material requirements.
-            </p>
-          </div>
-        </div>
-        <Button asChild size="sm" className="shrink-0 cursor-pointer">
-          <Link to="/signup">{str.entCTA}</Link>
-        </Button>
       </div>
     </div>
   );

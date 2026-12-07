@@ -47,7 +47,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                     document.getElementById("features")?.scrollIntoView({ behavior: "smooth" });
                   }}
                 >
-                  {t("marketing.features" as any) || "Features"}
+                  {t("marketing.features") || "Features"}
                 </a>
               ) : (
                 <Link
@@ -55,7 +55,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                   hash="features"
                   className="text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  {t("marketing.features" as any) || "Features"}
+                  {t("marketing.features") || "Features"}
                 </Link>
               )}
               <Link
@@ -67,13 +67,13 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {t("marketing.pricing" as any) || "Pricing"}
+                {t("marketing.pricing") || "Pricing"}
               </Link>
               <Link
                 to="/dashboard"
                 className="text-muted-foreground hover:text-foreground transition-colors"
               >
-                {t("marketing.dashboard" as any) || "Go to App"}
+                {t("marketing.dashboard") || "Go to App"}
               </Link>
             </nav>
 
@@ -103,14 +103,14 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
               </button>
 
               <Button asChild variant="ghost" size="sm" className="cursor-pointer">
-                <Link to="/login">{t("marketing.login" as any) || "Sign In"}</Link>
+                <Link to="/login">{t("marketing.login") || "Sign In"}</Link>
               </Button>
               <Button
                 asChild
                 size="sm"
                 className="cursor-pointer bg-primary text-primary-foreground hover:bg-primary/95 shadow-sm"
               >
-                <Link to="/signup">{t("marketing.trial" as any) || "Start Free Trial"}</Link>
+                <Link to="/signup">{t("marketing.trial") || "Start Free Trial"}</Link>
               </Button>
             </div>
 
@@ -139,7 +139,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                     }, 100);
                   }}
                 >
-                  {t("marketing.features" as any) || "Features"}
+                  {t("marketing.features") || "Features"}
                 </a>
               ) : (
                 <Link
@@ -148,7 +148,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                   onClick={() => setMobileMenuOpen(false)}
                   className="text-muted-foreground hover:text-foreground py-2 border-b border-border/40"
                 >
-                  {t("marketing.features" as any) || "Features"}
+                  {t("marketing.features") || "Features"}
                 </Link>
               )}
               <Link
@@ -156,14 +156,14 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                 onClick={() => setMobileMenuOpen(false)}
                 className="text-muted-foreground hover:text-foreground py-2 border-b border-border/40"
               >
-                {t("marketing.pricing" as any) || "Pricing"}
+                {t("marketing.pricing") || "Pricing"}
               </Link>
               <Link
                 to="/dashboard"
                 onClick={() => setMobileMenuOpen(false)}
                 className="text-muted-foreground hover:text-foreground py-2 border-b border-border/40"
               >
-                {t("marketing.dashboard" as any) || "Go to App"}
+                {t("marketing.dashboard") || "Go to App"}
               </Link>
             </nav>
 
@@ -174,14 +174,14 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                 className="w-full justify-center"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Link to="/login">{t("marketing.login" as any) || "Sign In"}</Link>
+                <Link to="/login">{t("marketing.login") || "Sign In"}</Link>
               </Button>
               <Button
                 asChild
                 className="w-full justify-center"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                <Link to="/signup">{t("marketing.trial" as any) || "Start Free Trial"}</Link>
+                <Link to="/signup">{t("marketing.trial") || "Start Free Trial"}</Link>
               </Button>
             </div>
           </div>
@@ -201,7 +201,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                   <span>CapaSolve</span>
                 </div>
                 <p className="text-xs text-muted-foreground max-w-xs leading-relaxed">
-                  {t("marketing.footerDesc" as any) ||
+                  {t("marketing.footerDesc") ||
                     "AI-powered constraint-based manufacturing scheduling and capacity optimization platform."}
                 </p>
                 <div className="pt-4 flex gap-3 items-center">
@@ -337,7 +337,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
             </div>
 
             <div className="border-t border-border/40 mt-8 pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-              <div>&copy; 2026 Digital Biz Tech. All rights reserved.</div>
+              <div>&copy; {new Date().getFullYear()} Digital Biz Tech. All rights reserved.</div>
               <div className="flex flex-wrap gap-6">
                 <Link to="/terms" className="hover:text-foreground transition-colors">
                   Terms of Service

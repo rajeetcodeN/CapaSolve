@@ -1,5 +1,12 @@
 import { generateSchedule } from "./scheduler";
-import { Machine, OptimizationMode, Order, OrderProcess, SetupMatrixRule } from "./types";
+import {
+  Machine,
+  OptimizationMode,
+  Order,
+  OrderProcess,
+  SetupMatrixRule,
+  MachineDowntime,
+} from "./types";
 
 export interface SolverWorkerInput {
   orders: Order[];
@@ -16,6 +23,7 @@ export interface SolverWorkerInput {
   globalOperatorCapacity?: number;
   dailyCapacities?: Record<string, { setter: number; process: number; isHoliday?: boolean }>;
   rules?: SetupMatrixRule[];
+  machineDowntimes?: MachineDowntime[];
 }
 
 self.onmessage = (event: MessageEvent<SolverWorkerInput>) => {
@@ -44,6 +52,8 @@ self.onmessage = (event: MessageEvent<SolverWorkerInput>) => {
       data.globalOperatorCapacity ?? 200,
       data.maxPreponeWeeks ?? 0,
       data.rules || [],
+      undefined,
+      data.machineDowntimes || [],
     );
     const solveTimeMs = Math.round(performance.now() - startTime);
 
@@ -55,7 +65,8 @@ self.onmessage = (event: MessageEvent<SolverWorkerInput>) => {
       warnings: result.warnings,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Solver worker encountered an unexpected exception.";
+    const message =
+      err instanceof Error ? err.message : "Solver worker encountered an unexpected exception.";
     self.postMessage({
       type: "ERROR",
       error: message,

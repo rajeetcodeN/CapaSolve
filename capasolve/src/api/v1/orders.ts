@@ -1,131 +1,122 @@
+import { z } from "zod";
 import { Order, OrderProcess } from "@/lib/types";
-import { fetchScheduleFromNeonDB, syncScheduleToNeonDB } from "@/lib/db-service";
+import { CONFLICT_RESPONSE, loadTenantSchedule, saveTenantSchedule } from "./tenant-schedule";
 
-let inMemoryOrdersStore: Order[] = [];
-let inMemoryProcessesStore: OrderProcess[] = [];
+/**
+ * Work-order endpoints. Orders are stored per organization inside the organization's primary
+ * schedule (the same plan the web app loads), so tenants are fully isolated.
+ */
 
-export async function handleGetOrdersApi(searchQuery?: string, tenantId?: string) {
-  let orders = [...inMemoryOrdersStore];
+const MAX_ORDERS_PER_REQUEST = 10_000;
+const MAX_PROCESSES_PER_REQUEST = 50_000;
 
-  if (
-    tenantId &&
-    tenantId !== "tenant-default" &&
-    tenantId !== "tenant-demo" &&
-    process.env.NODE_ENV !== "test"
-  ) {
-    try {
-      const dbRes = await fetchScheduleFromNeonDB(tenantId);
-      if (dbRes.success && dbRes.data?.orders) {
-        orders = dbRes.data.orders;
-      }
-    } catch {
-      // fallback to memory
-    }
-  }
+const orderSchema = z.object({ id: z.string().min(1).max(200) }).passthrough();
+const processSchema = z
+  .object({ orderId: z.string().min(1).max(200), processId: z.string().min(1).max(200) })
+  .passthrough();
 
-  let filtered = [...orders];
+export const postOrdersSchema = z.object({
+  orders: z.array(orderSchema).max(MAX_ORDERS_PER_REQUEST),
+  processes: z.array(processSchema).max(MAX_PROCESSES_PER_REQUEST).optional(),
+});
+
+export async function handleGetOrdersApi(orgId: string, searchQuery?: string) {
+  const {
+    data: { orders },
+  } = await loadTenantSchedule(orgId);
+  let filtered = orders;
   if (searchQuery) {
-    const q = searchQuery.toLowerCase();
-    filtered = filtered.filter(
-      (o) =>
-        (o.id && o.id.toLowerCase().includes(q)) ||
-        (o.orderId && o.orderId.toLowerCase().includes(q)) ||
-        (o.material && o.material.toLowerCase().includes(q)),
-    );
+    const q = searchQuery.toLowerCase().slice(0, 200);
+    const has = (v: unknown) =>
+      String(v ?? "")
+        .toLowerCase()
+        .includes(q);
+    filtered = orders.filter((o) => has(o.id) || has(o.orderId) || has(o.material));
   }
-  return {
-    success: true,
-    data: {
-      count: filtered.length,
-      orders: filtered,
-    },
-  };
+  return { success: true, data: { count: filtered.length, orders: filtered } };
 }
 
-export async function handlePostOrdersApi(
-  body: { orders: Order[]; processes?: OrderProcess[] },
-  tenantId?: string,
-) {
-  if (!body || !Array.isArray(body.orders)) {
+export async function handlePostOrdersApi(orgId: string, body: unknown) {
+  const parsed = postOrdersSchema.safeParse(body);
+  if (!parsed.success) {
     return {
-      success: false,
-      error: {
-        code: "BAD_REQUEST",
-        message: "Payload must contain an array of orders.",
+      status: 400,
+      body: {
+        success: false,
+        error: {
+          code: "BAD_REQUEST",
+          message:
+            "Payload must be { orders: [{ id, ... }], processes?: [{ orderId, processId, ... }] }",
+          details: parsed.error.issues.slice(0, 10).map((i) => `${i.path.join(".")}: ${i.message}`),
+        },
       },
     };
   }
 
-  body.orders.forEach((newOrder) => {
-    const idx = inMemoryOrdersStore.findIndex((o) => o.id === newOrder.id);
-    if (idx >= 0) {
-      inMemoryOrdersStore[idx] = newOrder;
-    } else {
-      inMemoryOrdersStore.push(newOrder);
+  const tenant = await loadTenantSchedule(orgId);
+  const schedule = tenant.data;
+  const orderIndex = new Map(schedule.orders.map((o, i) => [o.id, i]));
+  for (const incoming of parsed.data.orders as unknown as Order[]) {
+    const idx = orderIndex.get(incoming.id);
+    if (idx !== undefined) schedule.orders[idx] = incoming;
+    else {
+      orderIndex.set(incoming.id, schedule.orders.length);
+      schedule.orders.push(incoming);
     }
-  });
+  }
 
-  if (Array.isArray(body.processes)) {
-    body.processes.forEach((newProc) => {
-      const idx = inMemoryProcessesStore.findIndex(
-        (p) => p.orderId === newProc.orderId && p.processId === newProc.processId,
-      );
-      if (idx >= 0) {
-        inMemoryProcessesStore[idx] = newProc;
-      } else {
-        inMemoryProcessesStore.push(newProc);
+  if (parsed.data.processes) {
+    const procKey = (p: OrderProcess) => `${p.orderId}::${p.processId}`;
+    const procIndex = new Map(schedule.processes.map((p, i) => [procKey(p), i]));
+    for (const incoming of parsed.data.processes as unknown as OrderProcess[]) {
+      const idx = procIndex.get(procKey(incoming));
+      if (idx !== undefined) schedule.processes[idx] = incoming;
+      else {
+        procIndex.set(procKey(incoming), schedule.processes.length);
+        schedule.processes.push(incoming);
       }
-    });
-  }
-
-  if (tenantId && tenantId !== "tenant-default") {
-    try {
-      await syncScheduleToNeonDB(tenantId, "API Synchronized Schedule", {
-        orders: inMemoryOrdersStore,
-        processes: inMemoryProcessesStore,
-      });
-    } catch (err) {
-      console.warn("Could not sync orders to DB for tenant:", tenantId, err);
     }
   }
+
+  if (!(await saveTenantSchedule(orgId, tenant))) return CONFLICT_RESPONSE;
 
   return {
-    success: true,
-    data: {
-      message: `Successfully synchronized ${body.orders.length} orders.`,
-      ordersCount: inMemoryOrdersStore.length,
+    status: 200,
+    body: {
+      success: true,
+      data: {
+        message: `Successfully synchronized ${parsed.data.orders.length} orders.`,
+        ordersCount: schedule.orders.length,
+      },
     },
   };
 }
 
-export async function handleDeleteOrderApi(orderId: string, tenantId?: string) {
-  if (!orderId) {
+export async function handleDeleteOrderApi(orgId: string, orderId: string) {
+  if (!orderId || orderId.length > 200) {
     return {
-      success: false,
-      error: { code: "BAD_REQUEST", message: "Order ID parameter is required." },
+      status: 400,
+      body: { success: false, error: { code: "BAD_REQUEST", message: "Order ID is required." } },
     };
   }
 
-  const initialCount = inMemoryOrdersStore.length;
-  inMemoryOrdersStore = inMemoryOrdersStore.filter((o) => o.id !== orderId);
-  inMemoryProcessesStore = inMemoryProcessesStore.filter((p) => p.orderId !== orderId);
-
-  if (tenantId && tenantId !== "tenant-default") {
-    try {
-      await syncScheduleToNeonDB(tenantId, "API Synchronized Schedule", {
-        orders: inMemoryOrdersStore,
-        processes: inMemoryProcessesStore,
-      });
-    } catch (err) {
-      console.warn("Could not sync order delete to DB for tenant:", tenantId, err);
-    }
+  const tenant = await loadTenantSchedule(orgId);
+  const schedule = tenant.data;
+  // Orders created in the web app have an internal id and a separate order number; steps
+  // reference either one, so match both.
+  const target = schedule.orders.find((o) => o.id === orderId || o.orderId === orderId);
+  const removed = Boolean(target);
+  if (target) {
+    const keys = new Set([target.id, target.orderId]);
+    schedule.orders = schedule.orders.filter((o) => o !== target);
+    schedule.processes = schedule.processes.filter((p) => !keys.has(p.orderId));
   }
+  if (removed && !(await saveTenantSchedule(orgId, tenant))) return CONFLICT_RESPONSE;
 
   return {
-    success: true,
-    data: {
-      message: `Order ${orderId} removed.`,
-      removed: initialCount > inMemoryOrdersStore.length,
-    },
+    status: removed ? 200 : 404,
+    body: removed
+      ? { success: true, data: { message: `Order ${orderId} removed.`, removed: true } }
+      : { success: false, error: { code: "NOT_FOUND", message: `Order ${orderId} not found.` } },
   };
 }

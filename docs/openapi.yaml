@@ -1,0 +1,401 @@
+openapi: 3.1.0
+info:
+  title: CapaSolve REST API
+  version: "1.0.0"
+  description: |
+    ERP / MES integration API for CapaSolve. Workspace admins create API keys in Settings.
+
+    **Authentication:** send an API key created under *Settings → API Keys* in the `X-API-Key`
+    header (or `Authorization: Bearer <key>`). Keys look like `cap_live_<48 hex chars>`, are
+    scoped (`read`, `write`, `solve`) and belong to exactly one organization.
+
+    **Rate limit:** 100 requests per minute per key. Every response includes `X-RateLimit-*`
+    headers; a `429` also includes `Retry-After`.
+
+    **Limits:** request bodies ≤ 5 MB. Order and machine counts for `/schedule/solve` are limited
+    by plan (during the beta every workspace: 2,000 orders, 100 machines).
+servers:
+  - url: https://{domain}
+    variables:
+      domain:
+        default: app.example.com
+security:
+  - ApiKeyHeader: []
+  - BearerKey: []
+
+paths:
+  /api/v1/schedule/solve:
+    post:
+      summary: Run the finite-capacity solver
+      description: Stateless; nothing is stored. Alias `/api/v1/schedules/solve` is also accepted. Scope `solve`.
+      operationId: solveSchedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolveRequest" }
+      responses:
+        "200":
+          description: Schedule computed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolveResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/orders:
+    get:
+      summary: List work orders
+      description: Scope `read`.
+      operationId: listOrders
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive search on `id`, `orderId`, `material`.
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Orders of the key's organization
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    properties:
+                      count: { type: integer }
+                      orders:
+                        type: array
+                        items: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      summary: Upsert work orders
+      description: Orders are matched by `id`, processes by (`orderId`, `processId`). Scope `write`.
+      operationId: upsertOrders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orders]
+              properties:
+                orders:
+                  type: array
+                  maxItems: 10000
+                  items: { $ref: "#/components/schemas/Order" }
+                processes:
+                  type: array
+                  maxItems: 50000
+                  items: { $ref: "#/components/schemas/OrderProcess" }
+      responses:
+        "200":
+          description: Synchronized
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    properties:
+                      message: { type: string }
+                      ordersCount: { type: integer, description: Total orders now stored }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/orders/{id}:
+    delete:
+      summary: Delete a work order and its process steps
+      description: Scope `write`.
+      operationId: deleteOrder
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/machines:
+    get:
+      summary: List machine groups and machines
+      description: >-
+        Machines and groups of the organization's saved plan, the same list the web app shows.
+        Scope `read`.
+      operationId: listMachines
+      responses:
+        "200":
+          description: Machines of the saved plan (empty lists if nothing is saved yet)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    properties:
+                      machineGroups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            name: { type: string }
+                      machines:
+                        type: array
+                        items: { $ref: "#/components/schemas/MachineRecord" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      summary: Add a machine
+      description: >-
+        Adds a machine to the saved plan. The machine group must already exist in the plan.
+        Scope `write`.
+      operationId: createMachine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, machineGroupId]
+              properties:
+                id: { type: string, maxLength: 64, description: Machine / work centre code }
+                name: { type: string, maxLength: 200, description: Defaults to the id }
+                machineGroupId: { type: string, maxLength: 200 }
+      responses:
+        "201": { description: Created }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: >-
+            A machine with this id already exists, or the plan changed while the request ran
+            (retry).
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/capacity:
+    get:
+      summary: Capacity settings of the saved plan
+      description: >-
+        Global setter and operator capacity (percent of one person per hour) and per-day
+        overrides keyed by YYYY-MM-DD. Scope `read`.
+      operationId: getCapacity
+      responses:
+        "200":
+          description: Capacity settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, const: true }
+                  data:
+                    type: object
+                    properties:
+                      globalSetterCapacity: { type: number }
+                      globalOperatorCapacity: { type: number }
+                      dailyCapacities:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            setter: { type: number }
+                            process: { type: number }
+                            isHoliday: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/v1/capacity/overrides:
+    post:
+      summary: Set the capacity of one day
+      description: >-
+        Creates or updates the override for one date. Fields left out keep their current value.
+        A holiday sets both capacities to 0. Scope `write`.
+      operationId: upsertCapacityOverride
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date]
+              properties:
+                date: { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+                setterCapacityPct: { type: integer, minimum: 0, maximum: 1000 }
+                operatorCapacityPct: { type: integer, minimum: 0, maximum: 1000 }
+                isHoliday: { type: boolean }
+      responses:
+        "200": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: The plan changed while the request ran (retry) }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+components:
+  securitySchemes:
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerKey:
+      type: http
+      scheme: bearer
+      description: "The same API key, sent as `Authorization: Bearer cap_live_…`"
+
+  schemas:
+    Order:
+      type: object
+      required: [id]
+      additionalProperties: true
+      properties:
+        id: { type: string, description: Unique id in your system }
+        orderId: { type: string, description: ERP order / job number }
+        material: { type: string }
+        orderQty: { type: number }
+        sopStartDate: { type: string, description: "YYYY-MM-DD" }
+        sopStartTime: { type: string, description: "HH:mm:ss" }
+    OrderProcess:
+      type: object
+      required: [orderId, processId]
+      additionalProperties: true
+      properties:
+        orderId: { type: string }
+        processId: { type: [string, number] }
+        machineId: { type: string }
+        setupTimeMin: { type: number }
+        processTimeMin: { type: number }
+    Machine:
+      type: object
+      required: [id]
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        name: { type: string }
+        machineGroupId: { type: string }
+    MachineRecord:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        machineGroupId: { type: string }
+    SolveRequest:
+      type: object
+      required: [orders, processes]
+      properties:
+        orders: { type: array, maxItems: 10000, items: { $ref: "#/components/schemas/Order" } }
+        processes:
+          { type: array, maxItems: 50000, items: { $ref: "#/components/schemas/OrderProcess" } }
+        machines: { type: array, maxItems: 1000, items: { $ref: "#/components/schemas/Machine" } }
+        optimizationMode: { type: string, enum: [full, workstation, pre], default: full }
+        groupSerialization: { type: boolean, default: false }
+        allowProcessOverlap: { type: boolean, default: true }
+        allowSopOverride: { type: boolean, default: true }
+        maxUtilizeResources: { type: boolean, default: true }
+        maxPreponeWeeks: { type: integer, minimum: 0, maximum: 52, default: 0 }
+        globalSetterCapacity: { type: number, minimum: 0, maximum: 10000, default: 100 }
+        globalOperatorCapacity: { type: number, minimum: 0, maximum: 10000, default: 200 }
+        dailyCapacities:
+          type: object
+          description: Keyed by date (YYYY-MM-DD)
+          additionalProperties:
+            type: object
+            required: [setter, process]
+            properties:
+              setter: { type: number }
+              process: { type: number }
+              isHoliday: { type: boolean }
+        setupMatrixRules:
+          type: array
+          maxItems: 5000
+          description: >-
+            Sequence-dependent setup times. When the material changes on a machine, the matching
+            rule's setupTimeMin replaces the step's own setup time. "*" matches any material.
+          items:
+            type: object
+            required: [id, fromMaterial, toMaterial, setupTimeMin]
+            properties:
+              id: { type: string }
+              fromMaterial: { type: string }
+              toMaterial: { type: string }
+              machineGroupId: { type: string, description: Limit the rule to one machine group }
+              setupTimeMin: { type: number, minimum: 0, maximum: 43200 }
+              description: { type: string }
+    SolveResponse:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        data:
+          type: object
+          properties:
+            totalSlots: { type: integer }
+            solveTimeMs: { type: integer }
+            warnings: { type: array, items: { type: string } }
+            slots: { type: array, items: { type: object, additionalProperties: true } }
+            ordersCount: { type: integer }
+            processesCount: { type: integer }
+    Error:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                [
+                  BAD_REQUEST,
+                  INVALID_PAYLOAD,
+                  INVALID_JSON,
+                  PLAN_LIMIT_EXCEEDED,
+                  UNAUTHORIZED,
+                  FORBIDDEN,
+                  NOT_FOUND,
+                  CONFLICT,
+                  PAYLOAD_TOO_LARGE,
+                  RATE_LIMIT_EXCEEDED,
+                  INTERNAL_ERROR,
+                ]
+            message: { type: string }
+            details: {}
+            timestamp: { type: string, format: date-time }
+
+  responses:
+    BadRequest:
+      description: Invalid input
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: Missing, invalid or revoked API key
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Key lacks the required scope, or the plan has no API access
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Resource not found in your organization
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooLarge:
+      description: Body larger than 5 MB
+    RateLimited:
+      description: More than 100 requests in the current minute
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }

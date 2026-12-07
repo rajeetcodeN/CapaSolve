@@ -160,7 +160,7 @@ export function WeekView({
         <div>
           <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
             <CalendarDays className="h-5 w-5 text-primary" />
-            Month Calendar Loading — {getLocalizedMonthName(month)} ({year})
+            Loading {getLocalizedMonthName(month)} {year}
           </CardTitle>
           <CardDescription>
             Shows R hours (blue) + M hours (green) stacked out of shift hours. Displays total

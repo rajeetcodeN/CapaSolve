@@ -20,6 +20,19 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { useAppStore } from "@/lib/store";
+import type { Order } from "@/lib/types";
+
+/** Next free WO-number, so the suggested ID never collides with an existing order. */
+function suggestOrderId(orders: Order[]): string {
+  const taken = new Set(orders.map((o) => o.orderId));
+  let n = 100001;
+  for (const o of orders) {
+    const m = /^WO-(\d+)$/.exec(o.orderId);
+    if (m) n = Math.max(n, Number(m[1]) + 1);
+  }
+  while (taken.has(`WO-${n}`)) n++;
+  return `WO-${n}`;
+}
 import { toast } from "sonner";
 import {
   PlusCircle,
@@ -52,12 +65,12 @@ interface CreateWorkOrderModalProps {
 }
 
 export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({ isOpen, onClose }) => {
-  const { machines, materialsInventory, addWorkOrderWithRouting } = useAppStore();
+  const { orders, machines, materialsInventory, addWorkOrderWithRouting } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<"basic" | "routing">("basic");
 
   // Basic Info State
-  const [orderId, setOrderId] = useState(() => `WO-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [orderId, setOrderId] = useState(() => suggestOrderId(useAppStore.getState().orders));
   const [material, setMaterial] = useState("100-024-830.01-00");
   const [orderQty, setOrderQty] = useState(100);
   const [priority, setPriority] = useState<OrderPriority>("Med");
@@ -120,7 +133,11 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({ isOp
     setSteps(steps.filter((_, i) => i !== index));
   };
 
-  const handleUpdateStep = (index: number, field: keyof RoutingStepDraft, value: any) => {
+  const handleUpdateStep = <K extends keyof RoutingStepDraft>(
+    index: number,
+    field: K,
+    value: RoutingStepDraft[K],
+  ) => {
     setSteps(steps.map((step, i) => (i === index ? { ...step, [field]: value } : step)));
   };
 
@@ -137,6 +154,12 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({ isOp
 
     if (!orderId.trim()) {
       toast.error("Work Order ID is required.");
+      setActiveTab("basic");
+      return;
+    }
+    const trimmedId = orderId.trim();
+    if (orders.some((o) => o.orderId === trimmedId || o.id === trimmedId)) {
+      toast.error(`Order ${trimmedId} already exists. Use a different order ID.`);
       setActiveTab("basic");
       return;
     }
@@ -178,7 +201,7 @@ export const CreateWorkOrderModal: React.FC<CreateWorkOrderModalProps> = ({ isOp
     );
 
     // Reset and close
-    setOrderId(`WO-${Math.floor(100000 + Math.random() * 900000)}`);
+    setOrderId(suggestOrderId(useAppStore.getState().orders));
     onClose();
   };
 

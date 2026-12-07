@@ -117,7 +117,7 @@ export function CommandPalette() {
                 return;
               }
               runScheduler();
-              toast.success("Scheduler executed!");
+              toast.success("Schedule recalculated.");
               navigate({ to: "/gantt" });
             }}
           >

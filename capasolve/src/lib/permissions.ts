@@ -69,7 +69,11 @@ export function isAdminOrDev(role?: Role | string | null): boolean {
   return role === "DEVELOPER" || role === "ADMIN";
 }
 
-export function usePermissions(): RolePermissions & { role: Role; isDev: boolean; isAdmin: boolean } {
+export function usePermissions(): RolePermissions & {
+  role: Role;
+  isDev: boolean;
+  isAdmin: boolean;
+} {
   const role = useAppStore((s) => s.role || "ADMIN");
   const permissions = PERMISSIONS_BY_ROLE[role] || PERMISSIONS_BY_ROLE.ADMIN;
 

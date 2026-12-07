@@ -32,6 +32,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { formatDateStr } from "@/lib/dateUtils";
 import {
   Select,
   SelectContent,
@@ -43,7 +44,7 @@ import {
 export const Route = createFileRoute("/analytics")({
   head: () => ({
     meta: [
-      { title: "Analytics — CapaSolve" },
+      { title: "Analytics | CapaSolve" },
       { name: "description", content: "Manufacturing OEE and analytics dashboard." },
     ],
   }),
@@ -96,7 +97,12 @@ function AnalyticsDashboard() {
     });
     // If no active scheduled slots, default to standard working days
     if (dates.size === 0) {
-      return ["2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05"];
+      const today = new Date();
+      return Array.from({ length: 5 }, (_, i) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() + i);
+        return formatDateStr(d);
+      });
     }
     return Array.from(dates).sort();
   }, [slots]);
@@ -313,27 +319,50 @@ function AnalyticsDashboard() {
   }, [filteredMachineMetrics, processes, orders, selectedGroupId]);
 
   // 6. Changeover Waste Leaderboard (Sequence Setup Penalties)
+  // Counts how often each rule's material change actually happens back-to-back on one machine
+  // in the current schedule.
   const changeoverWasteData = useMemo(() => {
+    const materialByOrder = new Map<string, string>();
+    for (const o of orders) {
+      materialByOrder.set(o.id, o.material);
+      materialByOrder.set(o.orderId, o.material);
+    }
+    const byMachine = new Map<string, typeof processes>();
+    for (const p of processes) {
+      if (!p.scheduledStart) continue;
+      const list = byMachine.get(p.machineId) ?? [];
+      list.push(p);
+      byMachine.set(p.machineId, list);
+    }
+    const transitions: Array<[string, string]> = [];
+    for (const list of byMachine.values()) {
+      list.sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)));
+      for (let i = 1; i < list.length; i++) {
+        const from = materialByOrder.get(list[i - 1].orderId);
+        const to = materialByOrder.get(list[i].orderId);
+        if (from && to && from !== to) transitions.push([from, to]);
+      }
+    }
     const list = (setupMatrixRules || []).map((rule) => {
-      const matchCount = processes.filter(
-        (p) =>
-          rule.fromMaterial === "*" || (p.processText && p.processText.includes(rule.fromMaterial)),
+      const frequency = transitions.filter(
+        ([from, to]) =>
+          (rule.fromMaterial === "*" || rule.fromMaterial === from) &&
+          (rule.toMaterial === "*" || rule.toMaterial === to),
       ).length;
-      const count = Math.max(1, matchCount > 0 ? Math.min(matchCount, 8) : 2);
-      const totalLostMins = rule.setupTimeMin * count;
-      const estimatedCostEUR = Math.round((totalLostMins / 60) * 85);
       return {
         id: rule.id,
         fromMaterial: rule.fromMaterial,
         toMaterial: rule.toMaterial,
         setupTimeMin: rule.setupTimeMin,
-        frequency: count,
-        totalLostMins,
-        estimatedCostEUR,
+        frequency,
+        totalLostMins: rule.setupTimeMin * frequency,
       };
     });
-    return list.sort((a, b) => b.totalLostMins - a.totalLostMins).slice(0, 5);
-  }, [setupMatrixRules, processes]);
+    return list
+      .filter((r) => r.frequency > 0)
+      .sort((a, b) => b.totalLostMins - a.totalLostMins)
+      .slice(0, 5);
+  }, [setupMatrixRules, processes, orders]);
 
   // 7. Scrap & Defect Classification Pareto
   const scrapDefectData = useMemo(() => {
@@ -367,10 +396,8 @@ function AnalyticsDashboard() {
     };
 
     return Object.entries(reasonsMap)
-      .map(([key, qty]) => ({
-        category: labels[key] || key,
-        pieces: qty > 0 ? qty : key === "SETUP_SCRAP" ? 4 : key === "DIMENSION_OOS" ? 3 : 1,
-      }))
+      .filter(([, qty]) => qty > 0)
+      .map(([key, qty]) => ({ category: labels[key] || key, pieces: qty }))
       .sort((a, b) => b.pieces - a.pieces);
   }, [processes]);
 
@@ -794,8 +821,8 @@ function AnalyticsDashboard() {
               </Badge>
             </div>
             <CardDescription className="text-xs">
-              Top sequence-dependent transitions ranked by accumulated setup hours and machine
-              burden cost (€85/hr standard shop rate).
+              Material changes in the current schedule that trigger a setup rule, ranked by total
+              setup time.
             </CardDescription>
           </CardHeader>
 
@@ -808,14 +835,15 @@ function AnalyticsDashboard() {
                     <th className="p-3 text-center">Setup Penalty</th>
                     <th className="p-3 text-center">Frequency</th>
                     <th className="p-3 text-right">Lost Time</th>
-                    <th className="p-3 text-right">Est. Burden Cost</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40">
                   {changeoverWasteData.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="p-6 text-center text-muted-foreground">
-                        No sequence setup rules defined yet.
+                      <td colSpan={4} className="p-6 text-center text-muted-foreground">
+                        {(setupMatrixRules || []).length === 0
+                          ? "No setup rules defined yet."
+                          : "No scheduled material change matches a setup rule."}
                       </td>
                     </tr>
                   ) : (
@@ -833,12 +861,9 @@ function AnalyticsDashboard() {
                         <td className="p-3 text-center font-semibold text-amber-500">
                           {item.setupTimeMin} min
                         </td>
-                        <td className="p-3 text-center font-mono">{item.frequency} batches</td>
+                        <td className="p-3 text-center font-mono">{item.frequency}×</td>
                         <td className="p-3 text-right font-mono font-bold text-slate-900 dark:text-white">
-                          {Math.round(item.totalLostMins / 60)}h {item.totalLostMins % 60}m
-                        </td>
-                        <td className="p-3 text-right font-mono font-extrabold text-red-500">
-                          €{item.estimatedCostEUR.toLocaleString()}
+                          {Math.floor(item.totalLostMins / 60)}h {item.totalLostMins % 60}m
                         </td>
                       </tr>
                     ))
@@ -869,42 +894,48 @@ function AnalyticsDashboard() {
 
           <CardContent className="p-4">
             <div className="h-[260px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={scrapDefectData}
-                  layout="vertical"
-                  margin={{ top: 10, right: 30, left: 40, bottom: 5 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
-                  <XAxis
-                    type="number"
-                    stroke="currentColor"
-                    className="text-muted-foreground text-xs"
-                  />
-                  <YAxis
-                    dataKey="category"
-                    type="category"
-                    stroke="currentColor"
-                    className="text-muted-foreground text-[11px]"
-                    width={140}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "var(--background)",
-                      borderColor: "var(--border)",
-                      borderRadius: "0.5rem",
-                    }}
-                    labelClassName="font-bold text-foreground"
-                  />
-                  <Bar
-                    dataKey="pieces"
-                    name="Defect Pieces"
-                    fill="#EF4444"
-                    radius={[0, 4, 4, 0]}
-                    barSize={18}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+              {scrapDefectData.length === 0 ? (
+                <p className="h-full flex items-center justify-center text-xs text-muted-foreground">
+                  No scrap logged yet.
+                </p>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={scrapDefectData}
+                    layout="vertical"
+                    margin={{ top: 10, right: 30, left: 40, bottom: 5 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" className="stroke-border/40" />
+                    <XAxis
+                      type="number"
+                      stroke="currentColor"
+                      className="text-muted-foreground text-xs"
+                    />
+                    <YAxis
+                      dataKey="category"
+                      type="category"
+                      stroke="currentColor"
+                      className="text-muted-foreground text-[11px]"
+                      width={140}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "var(--background)",
+                        borderColor: "var(--border)",
+                        borderRadius: "0.5rem",
+                      }}
+                      labelClassName="font-bold text-foreground"
+                    />
+                    <Bar
+                      dataKey="pieces"
+                      name="Defect Pieces"
+                      fill="#EF4444"
+                      radius={[0, 4, 4, 0]}
+                      barSize={18}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
             </div>
 
             <div className="mt-2 pt-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">

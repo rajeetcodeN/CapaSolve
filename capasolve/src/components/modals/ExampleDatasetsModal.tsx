@@ -19,6 +19,7 @@ import { useAppStore } from "@/lib/store";
 import { toast } from "sonner";
 import { Factory, Database, Zap, Layers, CheckCircle2, ArrowRight } from "lucide-react";
 import { DEFAULT_CSV_CONTENT } from "@/lib/default-csv";
+import { getErrorMessage } from "@/lib/utils";
 
 interface ExampleDatasetsModalProps {
   open: boolean;
@@ -91,6 +92,13 @@ export function ExampleDatasetsModal({ open, onOpenChange }: ExampleDatasetsModa
   ];
 
   const handleSelectPreset = async (p: (typeof presets)[0]) => {
+    const hasData = useAppStore.getState().orders.length > 0;
+    if (
+      hasData &&
+      !window.confirm(`Load "${p.title}"? It replaces the orders in your current plan.`)
+    ) {
+      return;
+    }
     setLoadingPreset(p.id);
     toast.info(`Loading factory preset dataset: ${p.title}...`);
     try {
@@ -98,8 +106,8 @@ export function ExampleDatasetsModal({ open, onOpenChange }: ExampleDatasetsModa
       runScheduler();
       toast.success(`Loaded '${p.title}' successfully! Schedule optimized.`);
       onOpenChange(false);
-    } catch (e: any) {
-      toast.error("Failed to load preset: " + e.message);
+    } catch (e) {
+      toast.error("Failed to load preset: " + getErrorMessage(e));
     } finally {
       setLoadingPreset(null);
     }

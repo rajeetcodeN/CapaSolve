@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo } from "react";
+import { formatDateStr } from "@/lib/dateUtils";
 import { useAppStore } from "@/lib/store";
+import type { Machine } from "@/lib/types";
 import { useTranslations } from "@/lib/translations";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -54,7 +56,7 @@ import { QuickOverviewPopover } from "@/components/QuickOverviewPopover";
 export const Route = createFileRoute("/machines")({
   head: () => ({
     meta: [
-      { title: "Workstation & Machine Management — CapaSolve SaaS" },
+      { title: "Workstation & Machine Management | CapaSolve SaaS" },
       {
         name: "description",
         content:
@@ -73,8 +75,11 @@ function MachineManagementPage() {
     orders,
     setOrders,
     runScheduler,
-    setDailyCapacity,
     language,
+    addMachine,
+    machineDowntimes,
+    addMachineDowntime,
+    removeMachineDowntime,
   } = useAppStore();
   const { t } = useTranslations();
 
@@ -90,14 +95,16 @@ function MachineManagementPage() {
 
   // Local state for maintenance downtime modal
   const [isMaintenanceOpen, setIsMaintenanceOpen] = useState(false);
-  const [selectedMachineForMaint, setSelectedMachineForMaint] = useState<any>(null);
-  const [maintStartDate, setMaintStartDate] = useState("2026-06-10");
-  const [maintEndDate, setMaintEndDate] = useState("2026-06-12");
+  const [selectedMachineForMaint, setSelectedMachineForMaint] = useState<Machine | null>(null);
+  const [maintStartDate, setMaintStartDate] = useState(() => formatDateStr(new Date()));
+  const [maintEndDate, setMaintEndDate] = useState(() => formatDateStr(new Date()));
   const [maintNote, setMaintNote] = useState("Planned Preventive Maintenance / Tool Re-alignment");
 
   // Breakdown & Re-route Assistant State
   const [isBreakdownOpen, setIsBreakdownOpen] = useState(false);
-  const [selectedMachineForBreakdown, setSelectedMachineForBreakdown] = useState<any>(null);
+  const [selectedMachineForBreakdown, setSelectedMachineForBreakdown] = useState<Machine | null>(
+    null,
+  );
   const [targetMachineId, setTargetMachineId] = useState<string>("");
 
   const affectedOps = useMemo(() => {
@@ -165,25 +172,35 @@ function MachineManagementPage() {
     return { total, totalGroups };
   }, [machines, machineGroups]);
 
+  const upcomingDowntimes = useMemo(() => {
+    const today = formatDateStr(new Date());
+    return (machineDowntimes || [])
+      .filter((d) => d.endDate >= today)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  }, [machineDowntimes]);
+
   // Schedule Maintenance Downtime
   const handleScheduleMaintenance = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMachineForMaint) return;
 
-    const start = new Date(maintStartDate);
-    const end = new Date(maintEndDate);
-
-    const curr = new Date(start);
-    let count = 0;
-    while (curr <= end) {
-      const dStr = curr.toISOString().split("T")[0];
-      setDailyCapacity(dStr, { setter: 0, process: 0, isHoliday: true });
-      curr.setDate(curr.getDate() + 1);
-      count++;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(maintStartDate) || !/^\d{4}-\d{2}-\d{2}$/.test(maintEndDate)) {
+      toast.error("Choose a start and end date.");
+      return;
     }
-
+    if (maintEndDate < maintStartDate) {
+      toast.error("The end date is before the start date.");
+      return;
+    }
+    // Only this machine is blocked; the rest of the plant keeps running.
+    addMachineDowntime({
+      machineId: selectedMachineForMaint.id,
+      startDate: maintStartDate,
+      endDate: maintEndDate,
+      reason: maintNote.trim() || undefined,
+    });
     toast.success(
-      `Scheduled ${count} maintenance downtime days for ${selectedMachineForMaint.name}`,
+      `Maintenance planned for ${selectedMachineForMaint.name}, ${maintStartDate} to ${maintEndDate}.`,
     );
     setIsMaintenanceOpen(false);
   };
@@ -228,7 +245,22 @@ function MachineManagementPage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!newMachineId.trim()) return toast.error("Machine Code is required.");
-                  toast.success(`Added workstation ${newMachineName || newMachineId}`);
+                  if (!machineGroups.some((g) => g.id === newGroupId)) {
+                    return toast.error("Choose a machine group.");
+                  }
+                  const added = addMachine({
+                    id: newMachineId,
+                    name: newMachineName,
+                    machineGroupId: newGroupId,
+                  });
+                  if (!added) {
+                    return toast.error(
+                      `A workstation with ID ${newMachineId.trim()} already exists.`,
+                    );
+                  }
+                  toast.success(
+                    `Added workstation ${newMachineName.trim() || newMachineId.trim()}.`,
+                  );
                   setIsAddMachineOpen(false);
                   setNewMachineId("");
                   setNewMachineName("");
@@ -340,9 +372,11 @@ function MachineManagementPage() {
 
         <Card className="p-4 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs flex items-center justify-between rounded-xl">
           <div>
-            <p className="text-xs font-semibold text-slate-500 uppercase">Maintenance Status</p>
-            <p className="text-sm font-semibold mt-1 text-emerald-600 dark:text-emerald-400">
-              All Lines Operational
+            <p className="text-xs font-semibold text-slate-500 uppercase">Planned Maintenance</p>
+            <p className="text-sm font-semibold mt-1 text-slate-900 dark:text-white">
+              {upcomingDowntimes.length === 0
+                ? "None planned"
+                : `${upcomingDowntimes.length} upcoming`}
             </p>
           </div>
           <CheckCircle2 className="h-7 w-7 text-slate-400" />
@@ -395,7 +429,7 @@ function MachineManagementPage() {
                 <TableHead className="font-bold">Code / ID</TableHead>
                 <TableHead className="font-bold">Workstation Name</TableHead>
                 <TableHead className="font-bold">Machine Group</TableHead>
-                <TableHead className="font-bold text-center">Status</TableHead>
+                <TableHead className="font-bold text-center">Planned maintenance</TableHead>
                 <TableHead className="font-bold text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -410,9 +444,30 @@ function MachineManagementPage() {
                     Group {m.machineGroupId}
                   </TableCell>
                   <TableCell className="text-center">
-                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                      <CheckCircle2 className="h-3 w-3" /> Operational
-                    </span>
+                    {(() => {
+                      const next = upcomingDowntimes.find((d) => d.machineId === m.id);
+                      if (!next) {
+                        return <span className="text-[10.5px] text-muted-foreground">–</span>;
+                      }
+                      return (
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-400 px-2 py-0.5 rounded-full border border-amber-500/20">
+                          <Wrench className="h-3 w-3" /> Maintenance {next.startDate}
+                          {next.endDate !== next.startDate ? ` to ${next.endDate}` : ""}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm("Remove this planned maintenance?")) {
+                                removeMachineDowntime(next.id);
+                              }
+                            }}
+                            className="ml-1 underline cursor-pointer"
+                            aria-label={`Remove maintenance for ${m.name}`}
+                          >
+                            remove
+                          </button>
+                        </span>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1.5">
@@ -460,7 +515,7 @@ function MachineManagementPage() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Wrench className="h-4 w-4 text-amber-500" />
-              Schedule Maintenance Downtime — {selectedMachineForMaint?.name}
+              Schedule maintenance: {selectedMachineForMaint?.name}
             </DialogTitle>
           </DialogHeader>
 
@@ -519,7 +574,7 @@ function MachineManagementPage() {
               <span>Shop Floor Contingency Re-route</span>
             </div>
             <DialogTitle className="text-base font-bold text-white">
-              Report Breakdown — Workstation {selectedMachineForBreakdown?.name}
+              Report breakdown: {selectedMachineForBreakdown?.name}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-400">
               Machine is experiencing an unscheduled outage. Re-route active and queued operations

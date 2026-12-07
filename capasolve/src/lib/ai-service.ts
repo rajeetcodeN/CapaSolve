@@ -7,6 +7,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { Order, OrderProcess, ScheduleSlot } from "./types";
+import { getAccessToken } from "./neon-auth";
+import { requireOrgContext, toClientError } from "./session.server";
+import { checkRateLimit } from "./rate-limit.server";
 
 export interface AIAnalysisResult {
   summary: string;
@@ -46,13 +49,33 @@ export interface ScenarioContextInfo {
 
 // Server-side function: Safely executes Mistral AI calls without exposing API keys to the browser
 export const requestMistralAiAnalysisServerFn = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ promptText: z.string() }))
-  .handler(async ({ data: { promptText } }) => {
+  .validator(
+    z.object({ token: z.string().min(16).max(512), promptText: z.string().min(1).max(30_000) }),
+  )
+  .handler(async ({ data: { token, promptText } }) => {
+    let orgId: string;
+    try {
+      orgId = (await requireOrgContext(token)).orgId;
+    } catch (err) {
+      return { success: false, data: null, error: toClientError(err, "Not authorized.") };
+    }
+
+    // Per-organization AI quota (requests per hour)
+    const aiRequestsPerHour = Number(process.env.AI_REQUESTS_PER_HOUR || 60);
+    const rl = await checkRateLimit(`ai:${orgId}`, aiRequestsPerHour, 3600);
+    if (!rl.allowed) {
+      return {
+        success: false,
+        data: null,
+        error: `AI request limit reached. Try again in ${Math.ceil(rl.resetInSec / 60)} min.`,
+      };
+    }
+
     const apiKey = process.env.MISTRAL_API_KEY;
     const modelName = process.env.MISTRAL_MODEL || "mistral-small-latest";
 
     if (!apiKey) {
-      return { success: false, data: null, error: "MISTRAL_API_KEY is not configured on server" };
+      return { success: false, data: null, error: "AI assistant is not configured." };
     }
 
     try {
@@ -81,16 +104,16 @@ export const requestMistralAiAnalysisServerFn = createServerFn({ method: "POST" 
       if (!response.ok) {
         const errText = await response.text();
         console.warn("Mistral AI server API error:", response.status, errText);
-        return { success: false, data: null, error: `Mistral returned ${response.status}` };
+        return { success: false, data: null, error: "AI service returned an error." };
       }
 
       const json = await response.json();
       const contentStr = json?.choices?.[0]?.message?.content || "";
       const parsed = JSON.parse(contentStr);
       return { success: true, data: parsed, error: null };
-    } catch (err: any) {
+    } catch (err) {
       console.warn("Mistral AI server exception:", err);
-      return { success: false, data: null, error: err.message || "Failed to contact Mistral AI" };
+      return { success: false, data: null, error: "Failed to contact the AI service." };
     }
   });
 
@@ -152,7 +175,10 @@ Provide a concise JSON analysis formatted EXACTLY as:
 }`;
 
   try {
-    const serverResult = await requestMistralAiAnalysisServerFn({ data: { promptText } });
+    const token = await getAccessToken();
+    const serverResult = token
+      ? await requestMistralAiAnalysisServerFn({ data: { token, promptText } })
+      : null;
     if (serverResult?.success && serverResult.data) {
       return {
         ...serverResult.data,
@@ -164,23 +190,25 @@ Provide a concise JSON analysis formatted EXACTLY as:
     console.warn("Server AI analysis call skipped or failed, using local heuristic engine:", err);
   }
 
-  // Fallback Smart AI Analysis Engine
-  const otdScore = Math.max(70, Math.min(100, 100 - lateOrdersCount * 3));
-  const utilizationScore = Math.min(
-    96,
-    Math.max(65, Math.round((totalSlots / Math.max(1, totalProcesses * 10)) * 100)),
-  );
+  // Rule-based summary used when the AI service is unavailable. Every figure comes from the plan.
+  const otdScore =
+    totalOrders > 0 ? Math.round(((totalOrders - lateOrdersCount) / totalOrders) * 100) : 0;
+  // Share of steps the solver could place; there is no machine-hour utilisation figure here.
+  const utilizationScore =
+    totalProcesses > 0
+      ? Math.round(((totalProcesses - unscheduledCount) / totalProcesses) * 100)
+      : 0;
 
   const isNoSetterMode = setterCapPct <= 0;
 
-  let summary = `AI Analysis: Factory operating at ${utilizationScore}% machine utilization with ${lateOrdersCount} SOP target date overruns across ${totalOrders} active work orders.`;
+  let summary = `Rule-based summary (AI unavailable): ${utilizationScore}% of ${totalProcesses} steps are scheduled, and ${lateOrdersCount} of ${totalOrders} orders miss their SOP target date.`;
   let bottlenecks = [
     unscheduledCount > 0
       ? `${unscheduledCount} steps are unscheduled due to workstation capacity constraints.`
-      : "Machine Group 603011 is experiencing peak load during Shift 1.",
+      : "All steps are scheduled.",
     setterCapPct < 100
       ? `Setup staffing cap is restricted at ${setterCapPct}%. Setup changeover queuing observed.`
-      : "Sequential SOP dependencies restricting early preponement.",
+      : `Setup staffing is at ${setterCapPct}%.`,
   ];
   let recommendations: AIAnalysisResult["recommendations"] = [
     {
@@ -203,7 +231,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
   ];
 
   if (contextScenario?.type === "resource_unavailable") {
-    summary = `AI Scenario Overview: Technician staffing shortage (${contextScenario.capacityReductionPct || 50}% reduction) active. Workstation re-routing alone is ineffective due to labor constraints. AI recommends Operator Self-Setup Mode.`;
+    summary = `Scenario overview: Technician staffing shortage (${contextScenario.capacityReductionPct || 50}% reduction) active. Workstation re-routing alone is ineffective due to labor constraints. AI recommends Operator Self-Setup Mode.`;
     bottlenecks = [
       `Technician pool (${contextScenario.resourceType || "Setter"}) reduced by ${contextScenario.capacityReductionPct || 50}%. Setup changeover queuing observed.`,
       `Labor shortage limits machine utilization across all workstation lines.`,
@@ -225,7 +253,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
       },
     ];
   } else if (contextScenario?.type === "machine_stopped") {
-    summary = `AI Scenario Overview: Unplanned breakdown on Workstation ${contextScenario.machineId || "603011"} (${contextScenario.downtimeHours || 16}h downtime) caused ${contextScenario.shiftedOrdersCount || 0} work order run shifts. Machine group rebalancing recommended.`;
+    summary = `Scenario overview: Unplanned breakdown on Workstation ${contextScenario.machineId || "603011"} (${contextScenario.downtimeHours || 16}h downtime) caused ${contextScenario.shiftedOrdersCount || 0} work order run shifts. Machine group rebalancing recommended.`;
     bottlenecks = [
       `Workstation ${contextScenario.machineId || "603011"} halted for ${contextScenario.downtimeHours || 16} hours due to unplanned breakdown.`,
       `${contextScenario.shiftedOrdersCount || 0} work orders shifted to downstream timeline slots due to machine bottleneck.`,
@@ -246,7 +274,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
       },
     ];
   } else if (contextScenario?.type === "machine_group_delay") {
-    summary = `AI Scenario Overview: Machine Group ${contextScenario.machineGroupId || "M1"} line delay (${contextScenario.groupDelayHours || 24}h) impacted ${contextScenario.shiftedOrdersCount || 0} order runs.`;
+    summary = `Scenario overview: Machine Group ${contextScenario.machineGroupId || "M1"} line delay (${contextScenario.groupDelayHours || 24}h) impacted ${contextScenario.shiftedOrdersCount || 0} order runs.`;
     bottlenecks = [
       `Entire Machine Group ${contextScenario.machineGroupId || "M1"} experiencing ${contextScenario.groupDelayHours || 24}h line halt.`,
       `Capacity constraints tight across adjacent line groups.`,
@@ -267,7 +295,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
       },
     ];
   } else if (contextScenario?.type === "shift_change") {
-    summary = `AI Scenario Overview: Shift operating schedule adjustment active. ${contextScenario.shiftedOrdersCount || 0} order runs shifted due to operating hour window changes.`;
+    summary = `Scenario overview: Shift operating schedule adjustment active. ${contextScenario.shiftedOrdersCount || 0} order runs shifted due to operating hour window changes.`;
     bottlenecks = [
       `Operating window restricted during unstaffed shift hours.`,
       `SOP deadline risks accumulated for late-target orders.`,
@@ -288,7 +316,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
       },
     ];
   } else if (contextScenario?.type === "rush_order") {
-    summary = `AI Scenario Overview: Emergency Rush Order #${contextScenario.rushOrderId || "Priority"} inserted into dispatch. ${contextScenario.shiftedOrdersCount || 0} standard orders pre-empted.`;
+    summary = `Scenario overview: Emergency Rush Order #${contextScenario.rushOrderId || "Priority"} inserted into dispatch. ${contextScenario.shiftedOrdersCount || 0} standard orders pre-empted.`;
     bottlenecks = [
       `Standard work orders pre-empted and shifted downstream for Rush Order #${contextScenario.rushOrderId || "Priority"}.`,
       `Setup changeover required for rush material specs.`,
@@ -317,7 +345,7 @@ Provide a concise JSON analysis formatted EXACTLY as:
     recommendations,
     utilizationScore,
     otdScore,
-    aiModel: "AI Engine",
-    provider: "AI Assistant",
+    aiModel: "Rule-based",
+    provider: "Rule-based summary (AI unavailable)",
   };
 }

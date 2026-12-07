@@ -8,6 +8,7 @@ import { useTranslations } from "@/lib/translations";
 import { updateUserPassword } from "@/lib/auth-service";
 import { toast } from "sonner";
 import { ShieldCheck, Eye, EyeOff } from "lucide-react";
+import { getErrorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -16,7 +17,7 @@ export const Route = createFileRoute("/reset-password")({
   }),
   head: () => ({
     meta: [
-      { title: "Set New Password — CapaSolve" },
+      { title: "Set New Password | CapaSolve" },
       { name: "description", content: "Set your new password for CapaSolve SaaS." },
     ],
   }),
@@ -72,8 +73,8 @@ function ResetPasswordPage() {
           : "Password updated successfully! Please sign in.",
       );
       navigate({ to: "/login" });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to update password.");
+    } catch (err) {
+      toast.error(getErrorMessage(err) || "Failed to update password.");
     } finally {
       setLoading(false);
     }
@@ -81,7 +82,6 @@ function ResetPasswordPage() {
 
   return (
     <div className="flex flex-col items-center justify-center flex-grow py-16 px-6 relative overflow-hidden bg-gradient-to-b from-background via-muted/10 to-background">
-      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
       <Card className="w-full max-w-md border border-border/80 shadow-2xl relative overflow-hidden backdrop-blur-md bg-card/95 z-10">
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-primary via-blue-500 to-indigo-600" />
 

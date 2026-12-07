@@ -1,6 +1,18 @@
-import { handleScheduleSolveApi, SolveApiRequest } from "./v1/schedule";
+import { authenticateApiKey, type ApiScope } from "@/lib/api/auth";
+import { checkRateLimit } from "@/lib/rate-limit.server";
+import { reportServerError } from "@/lib/monitoring.server";
+import { handleScheduleSolveApi } from "./v1/schedule";
 import { handleGetOrdersApi, handlePostOrdersApi, handleDeleteOrderApi } from "./v1/orders";
-import { Order, OrderProcess } from "@/lib/types";
+import { handleGetMachinesApi, handlePostMachineApi } from "./v1/machines";
+import { handleGetCapacityApi, handlePostCapacityOverrideApi } from "./v1/capacity";
+
+/**
+ * REST API gateway for ERP / MES integrations (`/api/v1/*`).
+ *
+ * Auth: `X-API-Key: cap_live_...` (or `Authorization: Bearer cap_live_...`). Keys are stored as
+ * SHA-256 hashes in public.api_keys and are scoped to one organization.
+ * Rate limit: 100 requests / minute / key, shared across all server instances.
+ */
 
 export interface ApiRequestOptions {
   headers: Record<string, string>;
@@ -10,163 +22,13 @@ export interface ApiRequestOptions {
   queryParams?: Record<string, string>;
 }
 
-// In-memory Rate Limiting Bucket: 100 requests per minute per API key / IP
-const rateLimitWindowMs = 60 * 1000;
-const maxRequestsPerWindow = 100;
-const MAX_RATE_LIMIT_ENTRIES = 5000;
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
-let lastRateLimitCleanupAt = 0;
-
-function pruneExpiredRateLimits(now: number) {
-  if (now - lastRateLimitCleanupAt > 60 * 1000 || rateLimitMap.size > MAX_RATE_LIMIT_ENTRIES) {
-    lastRateLimitCleanupAt = now;
-    for (const [key, val] of rateLimitMap.entries()) {
-      if (now > val.resetAt) {
-        rateLimitMap.delete(key);
-      }
-    }
-    if (rateLimitMap.size > MAX_RATE_LIMIT_ENTRIES) {
-      rateLimitMap.clear();
-    }
-  }
+export interface ApiResponse {
+  status: number;
+  body: unknown;
+  headers?: Record<string, string>;
 }
 
-export interface ApiKeyRecord {
-  keyHash: string;
-  tenantId: string;
-  name: string;
-  scopes: string[];
-  isRevoked: boolean;
-  createdAt: string;
-  lastUsedAt?: string;
-}
-
-// In-memory API key registry (SHA-256 Key Hash -> Tenant Metadata)
-const apiKeyRegistry = new Map<string, ApiKeyRecord>();
-
-// Simple fast SHA-256 implementation using Web Crypto / subtle or fallback hash
-function computeHashSync(str: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    hash ^= str.charCodeAt(i);
-    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-export function registerApiKey(
-  rawKey: string,
-  tenantId: string,
-  name: string,
-  scopes: string[] = ["read", "write", "solve"],
-): ApiKeyRecord {
-  const keyHash = computeHashSync(rawKey.trim());
-  const record: ApiKeyRecord = {
-    keyHash,
-    tenantId,
-    name,
-    scopes,
-    isRevoked: false,
-    createdAt: new Date().toISOString(),
-  };
-  apiKeyRegistry.set(keyHash, record);
-  return record;
-}
-
-export function revokeApiKey(rawKey: string): boolean {
-  const keyHash = computeHashSync(rawKey.trim());
-  const record = apiKeyRegistry.get(keyHash);
-  if (record) {
-    record.isRevoked = true;
-    return true;
-  }
-  return false;
-}
-
-// Seed default keys exclusively for non-production development / test environments
-if (process.env.NODE_ENV !== "production") {
-  registerApiKey("demo-api-key", "tenant-demo", "Demo Public Sandbox Key", ["read", "solve"]);
-  registerApiKey("cs_test_dev_alpha_9921", "tenant-alpha", "Development Tenant Alpha", [
-    "read",
-    "write",
-    "solve",
-  ]);
-  registerApiKey("cs_live_prod_beta_8842", "tenant-beta", "Production Tenant Beta", [
-    "read",
-    "write",
-    "solve",
-  ]);
-}
-
-export function apiKeyAuthMiddleware(apiKey?: string): {
-  authenticated: boolean;
-  tenantId?: string;
-  error?: string;
-  scopes?: string[];
-} {
-  if (!apiKey || apiKey.trim() === "") {
-    return { authenticated: false, error: "Missing X-API-Key header." };
-  }
-
-  const trimmed = apiKey.trim();
-  const keyHash = computeHashSync(trimmed);
-  const record = apiKeyRegistry.get(keyHash);
-
-  if (record) {
-    if (record.isRevoked) {
-      return { authenticated: false, error: "API Key has been revoked." };
-    }
-    record.lastUsedAt = new Date().toISOString();
-    return {
-      authenticated: true,
-      tenantId: record.tenantId,
-      scopes: record.scopes,
-    };
-  }
-
-  // Structured key validation with dedicated tenant slug (non-production / test sandbox only):
-  // Format: cs_(live|test)_<tenantSlug>_<tokenOfAtLeast8Chars>
-  const structuredMatch = trimmed.match(/^cs_(live|test)_([a-zA-Z0-9_-]{3,32})_[a-zA-Z0-9_-]{8,}$/);
-  if (structuredMatch && process.env.NODE_ENV !== "production") {
-    const tenantSlug = structuredMatch[2];
-    const resolvedTenantId = `tenant-${tenantSlug}`;
-    registerApiKey(trimmed, resolvedTenantId, `Provisioned Key (${tenantSlug})`);
-    return {
-      authenticated: true,
-      tenantId: resolvedTenantId,
-      scopes: ["read", "write", "solve"],
-    };
-  }
-
-  return { authenticated: false, error: "Invalid or unauthorized X-API-Key provided." };
-}
-
-export function rateLimiterMiddleware(identifier: string): {
-  allowed: boolean;
-  remaining: number;
-  resetInSec: number;
-} {
-  const now = Date.now();
-  pruneExpiredRateLimits(now);
-
-  let record = rateLimitMap.get(identifier);
-
-  if (!record || now > record.resetAt) {
-    record = { count: 1, resetAt: now + rateLimitWindowMs };
-    rateLimitMap.set(identifier, record);
-    return { allowed: true, remaining: maxRequestsPerWindow - 1, resetInSec: 60 };
-  }
-
-  if (record.count >= maxRequestsPerWindow) {
-    const resetInSec = Math.ceil((record.resetAt - now) / 1000);
-    return { allowed: false, remaining: 0, resetInSec };
-  }
-
-  record.count++;
-  const remaining = maxRequestsPerWindow - record.count;
-  const resetInSec = Math.ceil((record.resetAt - now) / 1000);
-  return { allowed: true, remaining, resetInSec };
-}
+export const RATE_LIMIT_PER_MINUTE = 100;
 
 export function formatApiError(code: string, message: string, details?: unknown) {
   return {
@@ -180,68 +42,140 @@ export function formatApiError(code: string, message: string, details?: unknown)
   };
 }
 
-export async function handleApiRouteRequest(opts: ApiRequestOptions) {
-  const apiKey = opts.headers["x-api-key"] || opts.headers["X-API-Key"];
+function extractApiKey(headers: Record<string, string>): string | undefined {
+  const direct = headers["x-api-key"];
+  if (direct) return direct;
+  const auth = headers["authorization"];
+  if (auth && /^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, "");
+  return undefined;
+}
 
-  // 1. Auth Check
-  const auth = apiKeyAuthMiddleware(apiKey);
-  if (!auth.authenticated) {
+type Handler = (orgId: string, req: ApiRequestOptions, plan: string) => Promise<ApiResponse>;
+
+interface Route {
+  method: string;
+  match: (path: string) => boolean;
+  scope: ApiScope;
+  handler: Handler;
+}
+
+const ORDER_ID_PREFIX = "/api/v1/orders/";
+
+const routes: Route[] = [
+  {
+    method: "POST",
+    match: (p) => p === "/api/v1/schedule/solve" || p === "/api/v1/schedules/solve",
+    scope: "solve",
+    handler: async (_orgId, req, plan) => {
+      const result = handleScheduleSolveApi(req.body, plan);
+      return { status: result.success ? 200 : 400, body: result };
+    },
+  },
+  {
+    method: "GET",
+    match: (p) => p === "/api/v1/orders",
+    scope: "read",
+    handler: async (orgId, req) => ({
+      status: 200,
+      body: await handleGetOrdersApi(orgId, req.queryParams?.q),
+    }),
+  },
+  {
+    method: "POST",
+    match: (p) => p === "/api/v1/orders",
+    scope: "write",
+    handler: (orgId, req) => handlePostOrdersApi(orgId, req.body),
+  },
+  {
+    method: "DELETE",
+    match: (p) => p.startsWith(ORDER_ID_PREFIX) && p.length > ORDER_ID_PREFIX.length,
+    scope: "write",
+    handler: (orgId, req) =>
+      handleDeleteOrderApi(orgId, decodeURIComponent(req.path.slice(ORDER_ID_PREFIX.length))),
+  },
+  {
+    method: "GET",
+    match: (p) => p === "/api/v1/machines",
+    scope: "read",
+    handler: (orgId) => handleGetMachinesApi(orgId),
+  },
+  {
+    method: "POST",
+    match: (p) => p === "/api/v1/machines",
+    scope: "write",
+    handler: (orgId, req) => handlePostMachineApi(orgId, req.body),
+  },
+  {
+    method: "GET",
+    match: (p) => p === "/api/v1/capacity",
+    scope: "read",
+    handler: (orgId) => handleGetCapacityApi(orgId),
+  },
+  {
+    method: "POST",
+    match: (p) => p === "/api/v1/capacity/overrides",
+    scope: "write",
+    handler: (orgId, req) => handlePostCapacityOverrideApi(orgId, req.body),
+  },
+];
+
+export async function handleApiRouteRequest(opts: ApiRequestOptions): Promise<ApiResponse> {
+  const method = opts.method.toUpperCase();
+  const path = opts.path.replace(/\/+$/, "") || "/";
+
+  const route = routes.find((r) => r.method === method && r.match(path));
+  if (!route) {
     return {
-      status: 401,
-      body: formatApiError("UNAUTHORIZED", auth.error || "Authentication failed"),
+      status: 404,
+      body: formatApiError("NOT_FOUND", `API route ${method} ${path} not found.`),
     };
   }
 
-  // 2. Rate Limiting Check
-  const clientIdentifier = apiKey || "anon";
-  const rateLimit = rateLimiterMiddleware(clientIdentifier);
-  if (!rateLimit.allowed) {
-    return {
-      status: 429,
-      headers: {
-        "X-RateLimit-Limit": String(maxRequestsPerWindow),
-        "X-RateLimit-Remaining": "0",
-        "X-RateLimit-Reset": String(rateLimit.resetInSec),
-      },
-      body: formatApiError(
-        "RATE_LIMIT_EXCEEDED",
-        `Rate limit exceeded. Try again in ${rateLimit.resetInSec}s.`,
-      ),
+  try {
+    // 1. Authentication (DB-backed API keys)
+    const auth = await authenticateApiKey(extractApiKey(opts.headers));
+    if (!auth.ctx) {
+      return {
+        status: auth.status || 401,
+        body: formatApiError(
+          auth.status === 403 ? "FORBIDDEN" : "UNAUTHORIZED",
+          auth.error || "Authentication failed",
+        ),
+      };
+    }
+
+    // 2. Rate limiting (shared across instances)
+    const rl = await checkRateLimit(`api:${auth.ctx.keyId}`, RATE_LIMIT_PER_MINUTE, 60);
+    const rateHeaders = {
+      "X-RateLimit-Limit": String(rl.limit),
+      "X-RateLimit-Remaining": String(rl.remaining),
+      "X-RateLimit-Reset": String(rl.resetInSec),
     };
+    if (!rl.allowed) {
+      return {
+        status: 429,
+        headers: { ...rateHeaders, "Retry-After": String(rl.resetInSec) },
+        body: formatApiError(
+          "RATE_LIMIT_EXCEEDED",
+          `Rate limit exceeded. Try again in ${rl.resetInSec}s.`,
+        ),
+      };
+    }
+
+    // 3. Scope check
+    if (!auth.ctx.scopes.includes(route.scope)) {
+      return {
+        status: 403,
+        headers: rateHeaders,
+        body: formatApiError("FORBIDDEN", `This API key lacks the '${route.scope}' scope.`),
+      };
+    }
+
+    // 4. Dispatch
+    const res = await route.handler(auth.ctx.orgId, { ...opts, method, path }, auth.ctx.plan);
+    return { ...res, headers: { ...rateHeaders, ...(res.headers || {}) } };
+  } catch (err) {
+    reportServerError(err, { source: "api-v1", method, path });
+    return { status: 500, body: formatApiError("INTERNAL_ERROR", "Internal server error.") };
   }
-
-  // 3. Route Dispatching
-  const { path, method, body, queryParams } = opts;
-
-  if (path === "/api/v1/schedule/solve" && method.toUpperCase() === "POST") {
-    const result = handleScheduleSolveApi(body as SolveApiRequest);
-    return {
-      status: result.success ? 200 : 400,
-      body: result,
-    };
-  }
-
-  if (path === "/api/v1/orders" && method.toUpperCase() === "GET") {
-    const result = await handleGetOrdersApi(queryParams?.q, auth.tenantId);
-    return { status: 200, body: result };
-  }
-
-  if (path === "/api/v1/orders" && method.toUpperCase() === "POST") {
-    const result = await handlePostOrdersApi(
-      body as { orders: Order[]; processes?: OrderProcess[] },
-      auth.tenantId,
-    );
-    return { status: 200, body: result };
-  }
-
-  if (path.startsWith("/api/v1/orders/") && method.toUpperCase() === "DELETE") {
-    const orderId = path.replace("/api/v1/orders/", "");
-    const result = await handleDeleteOrderApi(orderId, auth.tenantId);
-    return { status: 200, body: result };
-  }
-
-  return {
-    status: 404,
-    body: formatApiError("NOT_FOUND", `API Route ${method} ${path} not found.`),
-  };
 }

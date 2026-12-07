@@ -222,9 +222,7 @@ export function JobTravelerSheet({ order, processes, machines, onClose }: JobTra
               Special Handling Instructions / Notes:
             </span>
             <div className="h-14 border border-dashed border-gray-400 p-1.5 text-[10px] text-gray-600">
-              {order.priority === "Urgent"
-                ? "EXPEDITED ORDER — High Priority line progression required. "
-                : ""}
+              {order.priority === "Urgent" ? "Expedited order. Run at high priority. " : ""}
               Keep parts clean and deburred. Apply corrosion preventative oil prior to staging for
               packing.
             </div>
@@ -252,8 +250,8 @@ export function JobTravelerSheet({ order, processes, machines, onClose }: JobTra
 
         {/* Traveler Footer */}
         <div className="text-[9px] text-gray-500 flex justify-between border-t border-gray-300 pt-2">
-          <span>CapaSolve APS — Certified Manufacturing Traveler</span>
-          <span>Confidential — Internal Shop Floor Use Only</span>
+          <span>CapaSolve job traveler</span>
+          <span>Internal use only</span>
           <span>Page 1 of 1</span>
         </div>
       </div>

@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import { parseSOPDate } from "@/lib/scheduler";
 import { ExportButton } from "@/components/ExportButton";
-import { OrderPriority, Order } from "@/lib/types";
+import { OrderPriority, Order, OrderProcess } from "@/lib/types";
 import { QuickOverviewPopover } from "@/components/QuickOverviewPopover";
 import { JobTravelerSheet } from "@/components/JobTravelerSheet";
 import { cn } from "@/lib/utils";
@@ -141,7 +141,7 @@ export function OrderPrioritySelector({
 export const Route = createFileRoute("/orders")({
   head: () => ({
     meta: [
-      { title: "Orders — CapaSolve" },
+      { title: "Orders | CapaSolve" },
       { name: "description", content: "Manage and import manufacturing orders." },
     ],
   }),
@@ -182,7 +182,7 @@ function OrdersPage() {
   // Job Traveler Print Sheet Modal State
   const [travelerModalOpen, setTravelerModalOpen] = useState(false);
   const [selectedOrderForTraveler, setSelectedOrderForTraveler] = useState<Order | null>(null);
-  const [travelerProcesses, setTravelerProcesses] = useState<any[]>([]);
+  const [travelerProcesses, setTravelerProcesses] = useState<OrderProcess[]>([]);
 
   const handleOpenTraveler = (order: Order) => {
     const procs = processes.filter((p) => p.orderId === order.id || p.orderId === order.orderId);
@@ -353,6 +353,13 @@ function OrdersPage() {
       );
       return;
     }
+    if (
+      !window.confirm(
+        "Replace all orders and steps with the sample dataset? Your current orders are removed from this browser.",
+      )
+    ) {
+      return;
+    }
     setImporting(true);
     try {
       await loadDefaultCSV();
@@ -371,6 +378,7 @@ function OrdersPage() {
       );
       return;
     }
+    if (!window.confirm("Delete all orders and steps from this plan?")) return;
     clearAll();
   };
 
@@ -379,6 +387,7 @@ function OrdersPage() {
       toast.error("Access Denied: Only users with the Developer or Admin role can remove orders.");
       return;
     }
+    if (!window.confirm(`Delete order ${id} and its steps?`)) return;
     removeOrder(id);
   };
 
@@ -545,7 +554,7 @@ function OrdersPage() {
                       <button
                         key={chip.id}
                         type="button"
-                        onClick={() => setPriorityFilter(chip.id as any)}
+                        onClick={() => setPriorityFilter(chip.id as typeof priorityFilter)}
                         className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
                           priorityFilter === chip.id
                             ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-2xs font-semibold"
@@ -732,7 +741,7 @@ function OrdersPage() {
                                 onClick={async () => {
                                   try {
                                     await loadDefaultCSV();
-                                    toast.success("Loaded German SAP COOIS sample dataset!");
+                                    toast.success("SAP COOIS sample data loaded.");
                                   } catch {
                                     toast.error("Failed to load sample dataset.");
                                   }
@@ -819,6 +828,7 @@ function OrdersPage() {
                               <span className="font-semibold text-foreground">{o.material}</span>
                               {(() => {
                                 const readiness = checkMaterialReadiness(o.material, o.orderQty);
+                                if (readiness.readiness === "UNTRACKED") return null;
                                 return (
                                   <span
                                     className={`inline-flex items-center gap-1 text-[9px] font-semibold mt-1 px-1.5 py-0.2 rounded w-fit border ${

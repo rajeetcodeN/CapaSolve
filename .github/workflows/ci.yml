@@ -2,13 +2,16 @@ name: CapaSolve SaaS CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
-    name: Build & Test Suite
+    name: Lint, Audit, Test & Build
     runs-on: ubuntu-latest
 
     defaults:
@@ -23,23 +26,34 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: 'npm'
+          cache: "npm"
           cache-dependency-path: capasolve/package-lock.json
 
       - name: Install Dependencies
         run: npm ci
 
+      - name: Lint (ESLint + Prettier)
+        run: npm run lint
+
       - name: Type Check (TypeScript)
         run: npm run typecheck
 
-      - name: Run Automated Vitest Suite
+      - name: Dependency Audit (production deps, high+)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Unit & Integration Tests (Vitest)
         run: npm run test
 
-      - name: Run Production Bundle Build
+      - name: Production Bundle Build
         run: npm run build
         env:
           NODE_ENV: production
-          VITE_SUPABASE_PROJECT_ID: ymvdbaexgtxjjrpodiwf
-          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy_anon_key
-          DATABASE_URL: "postgresql://neondb_owner:dummy@ep-hidden-fog-b4pl0nab-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require"
-          VITE_DATABASE_URL: "postgresql://neondb_owner:dummy@ep-hidden-fog-b4pl0nab-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require"
+          # Placeholder only — the build must never need real credentials.
+          DATABASE_URL: "postgresql://ci:ci@localhost:5432/ci"
+
+      - name: Guard — no secrets in the browser bundle
+        run: |
+          if grep -rlE 'postgres(ql)?://|neondb_owner|AWS_SECRET_ACCESS_KEY|MISTRAL_API_KEY|SENTRY_DSN' .vercel/output/static; then
+            echo "::error::Server secrets or connection strings found in the client bundle"
+            exit 1
+          fi

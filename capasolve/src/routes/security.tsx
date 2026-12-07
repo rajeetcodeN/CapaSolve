@@ -1,25 +1,44 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Card, CardContent } from "@/components/ui/card";
-import { ShieldCheck, ShieldAlert, Key, HardDrive } from "lucide-react";
+import { ShieldCheck, Key, HardDrive, Activity, Mail } from "lucide-react";
 
 export const Route = createFileRoute("/security")({
   head: () => ({
     meta: [
-      { title: "Security and Compliance — CapaSolve" },
+      { title: "Security and Compliance | CapaSolve" },
       {
         name: "description",
-        content: "Learn more about CapaSolve's data security, RLS isolation, and encryption.",
+        content:
+          "How CapaSolve isolates tenant data, verifies sessions and API keys, and protects your planning data.",
       },
     ],
   }),
   component: SecurityPage,
 });
 
+function Section({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: typeof ShieldCheck;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-3">
+      <h3 className="font-bold text-base text-foreground flex items-center gap-2">
+        <Icon className="h-4.5 w-4.5 text-primary" />
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
 function SecurityPage() {
   return (
     <div className="flex-1 py-16 px-6 relative bg-gradient-to-b from-background via-muted/10 to-background text-left">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
       <div className="max-w-3xl mx-auto space-y-8 relative z-10">
         <div className="space-y-3">
           <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-foreground">
@@ -32,42 +51,64 @@ function SecurityPage() {
 
         <Card className="border-border/60 bg-card/60 backdrop-blur-md shadow-sm">
           <CardContent className="pt-6 space-y-6 text-sm text-muted-foreground leading-relaxed">
-            <section className="space-y-3">
-              <h3 className="font-bold text-base text-foreground flex items-center gap-2">
-                <ShieldCheck className="h-4.5 w-4.5 text-primary" />
-                1. Multi-Tenant Data Isolation
-              </h3>
+            <Section icon={ShieldCheck} title="1. Multi-tenant data isolation">
               <p>
-                Our core database leverages PostgreSQL **Row-Level Security (RLS)** in Neon Lakebase.
-                This ensures that every SQL query executed on behalf of a user is strictly
-                restricted to that user's active organization ID, preventing any cross-tenant data
-                leaks.
+                Every workspace (organization) is isolated. The browser never connects to the
+                database: all reads and writes go through server endpoints that resolve your
+                organization from your verified session and scope every query to it. Records you
+                reference by ID (schedules, machine groups, capacity profiles, invitations) are
+                checked for ownership before they are read or changed.
               </p>
-            </section>
+              <p>
+                As an additional layer, PostgreSQL row-level security is enabled on all tenant
+                tables, so database roles other than the application service cannot read another
+                organization's rows.
+              </p>
+            </Section>
 
-            <section className="space-y-3">
-              <h3 className="font-bold text-base text-foreground flex items-center gap-2">
-                <Key className="h-4.5 w-4.5 text-primary" />
-                2. Server-Side Request Verification
-              </h3>
+            <Section icon={Key} title="2. Authentication & access control">
               <p>
-                All scheduling updates and file saves invoke TanStack Start `createServerFn`
-                endpoints. These endpoints require a verified client JWT token, validating the
-                signature against Neon Auth before processing any backend file transfers.
+                Sign-in is handled by Neon Auth (email/password or Google). The session token is
+                kept in the browser, and every server request re-verifies it against the auth
+                database, so expired or revoked sessions are rejected. Roles (Admin, Developer,
+                Guest) are enforced on the server; team administration, API-key management and
+                workspace export or deletion are admin-only.
               </p>
-            </section>
+              <p>
+                ERP/REST API keys are generated with 192 bits of randomness, shown once, and stored
+                only as SHA-256 hashes. Keys are scoped (read / write / solve), can be revoked
+                instantly, and are rate-limited to 100 requests per minute.
+              </p>
+            </Section>
 
-            <section className="space-y-3">
-              <h3 className="font-bold text-base text-foreground flex items-center gap-2">
-                <HardDrive className="h-4.5 w-4.5 text-primary" />
-                3. Encryption & Storage
-              </h3>
+            <Section icon={HardDrive} title="3. Encryption, storage & backups">
               <p>
-                All data is encrypted in transit using TLS 1.3 and at rest inside S3-compatible
-                cloud storage buckets and encrypted PostgreSQL disks. Regular backups are automated
-                to secure scheduling continuity.
+                All traffic is served over HTTPS (TLS) with HSTS. Data is stored in Neon Postgres
+                and Neon object storage, which encrypt data at rest. The database supports
+                point-in-time restore.
               </p>
-            </section>
+            </Section>
+
+            <Section icon={Activity} title="4. Application hardening & monitoring">
+              <p>
+                Responses carry security headers (HSTS, frame blocking, content-type sniffing
+                protection, and a content security policy in report-only mode). Cross-origin
+                requests are restricted to an allow-list. Request sizes and AI usage are capped per
+                organization. Server errors are logged centrally, and dependencies are audited for
+                known vulnerabilities on every change.
+              </p>
+            </Section>
+
+            <Section icon={Mail} title="5. Reporting a vulnerability">
+              <p>
+                If you believe you have found a security issue, please email{" "}
+                <a className="text-primary underline" href="mailto:security@digitalbiz.tech">
+                  security@digitalbiz.tech
+                </a>{" "}
+                with steps to reproduce. Please do not publicly disclose the issue until we have
+                responded.
+              </p>
+            </Section>
           </CardContent>
         </Card>
       </div>

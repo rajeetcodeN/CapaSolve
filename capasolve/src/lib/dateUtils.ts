@@ -1,4 +1,4 @@
-import { SHIFT_1_START, SHIFT_2_END, WORKING_HOURS_PER_DAY } from "@/lib/types";
+import { SHIFT_1_START, SHIFT_2_END, WORKING_HOURS_PER_DAY } from "./types";
 
 export const MONTH_NAMES: readonly string[] = [
   "January",
@@ -112,4 +112,22 @@ export function getWorkingHoursBetween(start: Date, end: Date): number {
 
     return firstDayHours + middleDaysHours + lastDayHours;
   }
+}
+
+/** Returns [day, month] for a numeric date written day-first unless that is impossible. */
+export function dayMonthOrder(first: number, second: number): [number, number] {
+  return second > 12 && first <= 12 ? [second, first] : [first, second];
+}
+
+/** Earliest scheduled start in the plan, or today when nothing is scheduled. Used as a default view date. */
+export function planStartDate(processes: ReadonlyArray<{ scheduledStart?: string | null }>): Date {
+  let min = Infinity;
+  for (const p of processes) {
+    if (!p.scheduledStart) continue;
+    const t = new Date(p.scheduledStart).getTime();
+    if (t < min) min = t;
+  }
+  const d = Number.isFinite(min) ? new Date(min) : new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
 }

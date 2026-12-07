@@ -1,22 +1,38 @@
-import { neon, neonConfig } from "@neondatabase/serverless";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 
-// Suppress direct browser SQL warning banner in console (safe execution via RLS and server functions)
-neonConfig.disableWarningInBrowsers = true;
+/**
+ * SERVER-ONLY database access.
+ *
+ * The connection string is read exclusively from server environment variables and is never
+ * exposed through `import.meta.env.VITE_*`. Calling `sql` from browser code throws, so every
+ * query must go through a `createServerFn` handler (see `account.server.ts`, `sync.server.ts`).
+ */
+type NeonSql = NeonQueryFunction<false, false>;
 
 const isBrowser = typeof window !== "undefined";
+let client: NeonSql | null = null;
 
-const connectionString = isBrowser
-  ? import.meta.env.VITE_DATABASE_URL
-  : process.env.DATABASE_URL || import.meta.env.VITE_DATABASE_URL;
-
-if (!connectionString) {
-  console.warn(
-    "[CapaSolve] Missing DATABASE_URL in environment configuration. Neon Postgres queries will be disabled until configured.",
-  );
+function getClient(): NeonSql {
+  if (isBrowser) {
+    throw new Error(
+      "[CapaSolve] Database access is server-only. Call a server function instead of using `sql` in the browser.",
+    );
+  }
+  if (!client) {
+    const connectionString = process.env.DATABASE_URL || process.env.DATABASE_URL_UNPOOLED;
+    if (!connectionString) {
+      throw new Error("[CapaSolve] DATABASE_URL is not configured on the server.");
+    }
+    client = neon(connectionString);
+  }
+  return client;
 }
 
-// Neon serverless SQL client (HTTP transport, pooled connection)
-export const sql = neon(connectionString || "");
+// Lazily-initialised Neon serverless SQL client (HTTP transport, pooled connection).
+export const sql = ((strings: TemplateStringsArray, ...values: unknown[]) =>
+  getClient()(strings, ...values)) as unknown as NeonSql;
+(sql as unknown as { query: NeonSql["query"] }).query = ((query: string, params?: unknown[]) =>
+  getClient().query(query, params)) as NeonSql["query"];
 
 export interface OrganizationRow {
   id: string;
@@ -33,6 +49,26 @@ export interface OrganizationMemberRow {
   user_id: string;
   role: "ADMIN" | "DEVELOPER" | "GUEST";
   created_at: string;
+}
+
+export interface OrganizationMemberListRow {
+  id: string;
+  user_id: string;
+  role: string;
+  email: string;
+  full_name: string;
+  created_at: string;
+}
+
+export interface InvitationListRow {
+  id: string;
+  org_id: string;
+  email: string;
+  role: string;
+  token: string;
+  expires_at: string;
+  created_at: string;
+  accepted_at: string | null;
 }
 
 export interface ScheduleRow {
@@ -58,7 +94,9 @@ export const neonDb = {
     return (rows[0] as OrganizationRow) || null;
   },
 
-  async getUserOrganization(userId: string): Promise<{ org: OrganizationRow; role: string } | null> {
+  async getUserOrganization(
+    userId: string,
+  ): Promise<{ org: OrganizationRow; role: string } | null> {
     const rows = await sql`
       SELECT 
         o.id, o.name, o.slug, o.plan, o.created_at, o.updated_at,
@@ -69,7 +107,7 @@ export const neonDb = {
       LIMIT 1;
     `;
     if (!rows.length) return null;
-    const row = rows[0] as any;
+    const row = rows[0] as OrganizationRow & { role: string };
     return {
       org: {
         id: row.id,
@@ -83,49 +121,103 @@ export const neonDb = {
     };
   },
 
+  /**
+   * Saves the organization's single schedule. `version` is the value returned by the last load or
+   * save. When it no longer matches the stored row, someone else saved in between and nothing is
+   * written unless `force` is set.
+   */
   async saveSchedule(
     orgId: string,
     scheduleName: string,
-    data: any,
+    data: unknown,
     userId?: string | null,
-  ): Promise<string> {
-    // 1. Find or insert schedule
+    options: { expectedVersion?: string | null; force?: boolean } = { force: true },
+  ): Promise<{ scheduleId: string; version: string } | { conflict: true; version: string | null }> {
+    const force = options.force ?? false;
+    const expected = options.expectedVersion ?? null;
+
     const existing = await sql`
-      SELECT id FROM public.schedules WHERE org_id = ${orgId} LIMIT 1;
+      SELECT s.id,
+             (extract(epoch FROM sd.updated_at) * 1000000)::bigint::text AS version
+      FROM public.schedules s
+      LEFT JOIN public.schedule_data sd ON sd.schedule_id = s.id
+      WHERE s.org_id = ${orgId}
+      ORDER BY s.created_at ASC
+      LIMIT 1;
     `;
-    let scheduleId = existing[0]?.id;
+    let scheduleId: string | undefined = existing[0]?.id;
+    const currentVersion: string | null = existing[0]?.version ?? null;
 
     if (!scheduleId) {
+      // Two first saves can race; with the unique index from 0004 the loser inserts nothing
+      // and reads the winner's row instead of failing.
       const inserted = await sql`
         INSERT INTO public.schedules (org_id, name, created_by)
         VALUES (${orgId}, ${scheduleName}, ${userId || null})
+        ON CONFLICT DO NOTHING
         RETURNING id;
       `;
-      scheduleId = inserted[0]?.id;
+      scheduleId = inserted[0]?.id as string | undefined;
+      if (!scheduleId) {
+        const again = await sql`
+          SELECT id FROM public.schedules WHERE org_id = ${orgId}
+          ORDER BY created_at ASC LIMIT 1;
+        `;
+        scheduleId = again[0]?.id as string | undefined;
+      }
+      if (!scheduleId) throw new Error("Could not create schedule row");
     }
 
-    // 2. Upsert schedule data
-    await sql`
-      INSERT INTO public.schedule_data (schedule_id, data, updated_at)
-      VALUES (${scheduleId}, ${JSON.stringify(data)}, timezone('utc'::text, now()))
-      ON CONFLICT (schedule_id) DO UPDATE
-      SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at;
-    `;
+    const json = JSON.stringify(data);
+    let rows;
+    if (currentVersion === null) {
+      rows = await sql`
+        INSERT INTO public.schedule_data (schedule_id, data, updated_at)
+        VALUES (${scheduleId}, ${json}, clock_timestamp())
+        ON CONFLICT (schedule_id) DO NOTHING
+        RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint::text AS version;
+      `;
+    } else {
+      // The version check is in the WHERE clause so two concurrent saves cannot both pass it.
+      rows = await sql`
+        UPDATE public.schedule_data
+        SET data = ${json}, updated_at = clock_timestamp()
+        WHERE schedule_id = ${scheduleId}
+          AND (${force}::boolean
+               OR (extract(epoch FROM updated_at) * 1000000)::bigint::text = ${expected})
+        RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint::text AS version;
+      `;
+    }
+    if (!rows.length && force) {
+      // A forced save lost the race for the first insert: overwrite what the other save wrote.
+      rows = await sql`
+        UPDATE public.schedule_data
+        SET data = ${json}, updated_at = clock_timestamp()
+        WHERE schedule_id = ${scheduleId}
+        RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint::text AS version;
+      `;
+    }
+    if (!rows.length) return { conflict: true, version: currentVersion };
 
-    return scheduleId;
+    await sql`
+      UPDATE public.schedules SET updated_at = clock_timestamp() WHERE id = ${scheduleId};
+    `;
+    return { scheduleId, version: rows[0].version as string };
   },
 
-  async loadSchedule(orgId: string): Promise<any | null> {
+  async loadSchedule(orgId: string): Promise<{ data: unknown; version: string } | null> {
     const rows = await sql`
-      SELECT sd.data, s.id, s.name
+      SELECT sd.data,
+             (extract(epoch FROM sd.updated_at) * 1000000)::bigint::text AS version
       FROM public.schedules s
       JOIN public.schedule_data sd ON s.id = sd.schedule_id
       WHERE s.org_id = ${orgId}
-      ORDER BY s.updated_at DESC
+      ORDER BY s.created_at ASC
       LIMIT 1;
     `;
     if (!rows.length) return null;
-    return typeof rows[0].data === "string" ? JSON.parse(rows[0].data) : rows[0].data;
+    const data = typeof rows[0].data === "string" ? JSON.parse(rows[0].data) : rows[0].data;
+    return { data, version: rows[0].version as string };
   },
 
   async logAudit(orgId: string, action: string, details?: string, userId?: string | null) {
@@ -135,16 +227,7 @@ export const neonDb = {
     `;
   },
 
-  async getOrganizationMembers(orgId: string): Promise<
-    Array<{
-      id: string;
-      user_id: string;
-      role: string;
-      email: string;
-      full_name: string;
-      created_at: string;
-    }>
-  > {
+  async getOrganizationMembers(orgId: string): Promise<OrganizationMemberListRow[]> {
     try {
       const rows = await sql`
         SELECT 
@@ -157,25 +240,14 @@ export const neonDb = {
         WHERE om.org_id = ${orgId}
         ORDER BY om.created_at ASC;
       `;
-      return rows as any;
+      return rows as OrganizationMemberListRow[];
     } catch (err) {
       console.error("[Neon] Error fetching organization members:", err);
       return [];
     }
   },
 
-  async getOrganizationInvitations(orgId: string): Promise<
-    Array<{
-      id: string;
-      org_id: string;
-      email: string;
-      role: string;
-      token: string;
-      expires_at: string;
-      created_at: string;
-      accepted_at: string | null;
-    }>
-  > {
+  async getOrganizationInvitations(orgId: string): Promise<InvitationListRow[]> {
     try {
       const rows = await sql`
         SELECT id, org_id, email, role, token, expires_at, created_at, accepted_at
@@ -183,7 +255,7 @@ export const neonDb = {
         WHERE org_id = ${orgId} AND accepted_at IS NULL AND expires_at > timezone('utc'::text, now())
         ORDER BY created_at DESC;
       `;
-      return rows as any;
+      return rows as InvitationListRow[];
     } catch (err) {
       console.error("[Neon] Error fetching organization invitations:", err);
       return [];
@@ -195,19 +267,19 @@ export const neonDb = {
     email: string,
     role: string = "GUEST",
   ): Promise<{ id: string; token: string; inviteLink: string }> {
-    const token = "inv_" + crypto.randomUUID().replace(/-/g, "");
+    const token =
+      "inv_" + crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const rows = await sql`
       INSERT INTO public.invitations (org_id, email, role, token, expires_at)
       VALUES (${orgId}, ${email}, ${role}, ${token}, ${expiresAt}::timestamptz)
       RETURNING id, token;
     `;
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : "http://localhost:5173";
     return {
       id: rows[0].id,
       token: rows[0].token,
-      inviteLink: `${origin}/signup?invite=${rows[0].token}`,
+      // Callers build the absolute link from the browser origin.
+      inviteLink: `/signup?invite=${rows[0].token}`,
     };
   },
 
@@ -281,10 +353,10 @@ export const neonDb = {
     return true;
   },
 
-  async revokeInvitation(invitationId: string): Promise<boolean> {
+  async revokeInvitation(orgId: string, invitationId: string): Promise<boolean> {
     await sql`
       DELETE FROM public.invitations
-      WHERE id = ${invitationId};
+      WHERE id = ${invitationId} AND org_id = ${orgId};
     `;
     return true;
   },

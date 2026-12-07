@@ -9,8 +9,8 @@
  */
 
 import Papa from "papaparse";
-import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { dayMonthOrder } from "./dateUtils";
 
 /**
  * Individual data validation finding flagged during pre-flight dataset auditing.
@@ -39,7 +39,7 @@ export interface CleaningOptions {
 
 /** Output of automated data cleaning execution including audit log */
 export interface CleanedResult {
-  cleanedRows: Record<string, unknown>[];
+  cleanedRows: CsvRow[];
   logs: Array<{
     rowIdx: number;
     column: string;
@@ -215,24 +215,6 @@ export function detectColumnMapping(headers: string[]): ColumnMapping {
   };
 }
 
-// 1. Intelligent AI Data Cleaning Server Function
-export const runServerAICleaning = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ csvText: z.string(), instructions: z.string().optional() }))
-  .handler(async ({ data }) => {
-    try {
-      const isApiKeyAvailable = !!process.env.AI_ENGINE_API_KEY || !!process.env.OPENAI_API_KEY;
-      return {
-        success: false,
-        error:
-          "AI_ENGINE_API_KEY is not configured in environment. Using high-performance client-side AI data cleaner engine.",
-        isApiKeyAvailable,
-      };
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : "Failed in AI Server Function";
-      return { success: false, error: message };
-    }
-  });
-
 /**
  * Autodetects the tabular delimiter (comma, semicolon, or tab) by analyzing
  * frequency distribution across the initial preview lines of the raw input.
@@ -265,8 +247,7 @@ export function detectCSVFormat(csvText: string): { delimiter: string; name: str
  * Supported input variants:
  * - `YYYY-MM-DD` (ISO standard)
  * - `DD.MM.YYYY` (German / SAP standard)
- * - `DD-MM-YYYY` or `MM-DD-YYYY` (hyphenated)
- * - `DD/MM/YYYY` or `MM/DD/YYYY` (slashed)
+ * - `DD-MM-YYYY` and `DD/MM/YYYY` (day first; `MM/DD/YYYY` only when the day is above 12)
  *
  * @param dateStr - Raw date string from imported cell
  * @returns Canonical `YYYY-MM-DD` date string, or empty string if input is blank
@@ -289,31 +270,12 @@ export function parseAndNormalizeDate(dateStr: string): string {
     return `${year}-${month}-${day}`;
   }
 
-  // MM/DD/YYYY or DD/MM/YYYY (English)
-  const slashMatch = cleaned.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (slashMatch) {
-    const val1 = slashMatch[1].padStart(2, "0");
-    const val2 = slashMatch[2].padStart(2, "0");
-    const year = slashMatch[3];
-    if (parseInt(val1) > 12) {
-      return `${year}-${val2}-${val1}`; // DD/MM/YYYY -> YYYY-MM-DD
-    } else {
-      return `${year}-${val1}-${val2}`; // MM/DD/YYYY -> YYYY-MM-DD
-    }
-  }
-
-  // DD-MM-YYYY
-  const dashMatch = cleaned.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
-  if (dashMatch) {
-    const val1 = dashMatch[1].padStart(2, "0");
-    const val2 = dashMatch[2].padStart(2, "0");
-    const year = dashMatch[3];
-    if (parseInt(val1) > 12) {
-      return `${year}-${val2}-${val1}`; // DD-MM-YYYY -> YYYY-MM-DD
-    } else {
-      // check if German DD-MM-YYYY or standard
-      return `${year}-${val2}-${val1}`;
-    }
+  // DD/MM/YYYY and DD-MM-YYYY. Day first, like the scheduler; a US-style MM/DD date is only
+  // recognised when the second number cannot be a month (for example 06/15/2026).
+  const numericMatch = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (numericMatch) {
+    const [day, month] = dayMonthOrder(Number(numericMatch[1]), Number(numericMatch[2]));
+    return `${numericMatch[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   }
 
   return cleaned;
@@ -321,7 +283,7 @@ export function parseAndNormalizeDate(dateStr: string): string {
 
 // 3. Validation Scanner
 export function validateCSVData(csvText: string, delimiter: string, customMapping?: ColumnMapping) {
-  const parsed = Papa.parse<any>(csvText.trim(), {
+  const parsed = Papa.parse<CsvRow>(csvText.trim(), {
     header: true,
     skipEmptyLines: true,
     delimiter: delimiter,
@@ -534,9 +496,12 @@ export function validateCSVData(csvText: string, delimiter: string, customMappin
   };
 }
 
+/** A parsed CSV row (PapaParse with `header: true`): column name -> cell text. */
+export type CsvRow = Record<string, string>;
+
 // 4. Rule-based Cleaning Engine
 export function cleanCSVData(
-  rawRows: any[],
+  rawRows: CsvRow[],
   options: CleaningOptions,
   customMapping: ColumnMapping,
 ): CleanedResult {
@@ -692,7 +657,7 @@ export function cleanCSVData(
 }
 
 // 5. Intelligent Simulation for AI Cleaning Co-pilot
-export function generateAISuggestions(rows: any[], mapping: ColumnMapping): AISuggestion[] {
+export function generateAISuggestions(rows: CsvRow[], mapping: ColumnMapping): AISuggestion[] {
   const suggestions: AISuggestion[] = [];
   if (!mapping || !mapping.material) return suggestions;
 
@@ -776,10 +741,10 @@ export function generateAISuggestions(rows: any[], mapping: ColumnMapping): AISu
 
 // 6. Custom Prompt Command Interpreter for the AI Co-pilot Console
 export function runCustomPromptCleaning(
-  rows: any[],
+  rows: CsvRow[],
   prompt: string,
   mapping: ColumnMapping,
-): { cleanedRows: any[]; aiLogs: string[] } {
+): { cleanedRows: CsvRow[]; aiLogs: string[] } {
   const aiLogs: string[] = [];
   const cleanedRows = [...rows].map((row, idx) => {
     const updated = { ...row };
@@ -827,7 +792,7 @@ export function runCustomPromptCleaning(
           updated[mapping.machine] = targetResource;
           if (prev !== targetResource) {
             aiLogs.push(
-              `[AI HEAL] Row ${idx + 1}: Reassigned Resource from '${prev}' to '${targetResource}' because process description matches '${keyword}'.`,
+              `[FIX] Row ${idx + 1}: Reassigned Resource from '${prev}' to '${targetResource}' because process description matches '${keyword}'.`,
             );
           }
         }
@@ -849,7 +814,7 @@ export function runCustomPromptCleaning(
             updated[mapping.setupTime] = targetSetup;
             if (prev !== targetSetup) {
               aiLogs.push(
-                `[AI HEAL] Row ${idx + 1}: Modified Setup Time from '${prev}' to '${targetSetup}' mins because process time is 0.`,
+                `[FIX] Row ${idx + 1}: Modified Setup Time from '${prev}' to '${targetSetup}' mins because process time is 0.`,
               );
             }
           }
@@ -863,7 +828,7 @@ export function runCustomPromptCleaning(
               updated[mapping.setupTime] = targetSetup;
               if (prev !== targetSetup) {
                 aiLogs.push(
-                  `[AI HEAL] Row ${idx + 1}: Modified Setup Time to '${targetSetup}' for material matching '${targetMat}'.`,
+                  `[FIX] Row ${idx + 1}: Modified Setup Time to '${targetSetup}' for material matching '${targetMat}'.`,
                 );
               }
             }
@@ -887,7 +852,7 @@ export function runCustomPromptCleaning(
           const doubled = qtyVal * 2;
           updated[mapping.qty] = String(doubled);
           aiLogs.push(
-            `[AI HEAL] Row ${idx + 1}: Doubled Quantity from '${qtyVal}' to '${doubled}' for matching Order '${updated[mapping.order]}'.`,
+            `[FIX] Row ${idx + 1}: Doubled Quantity from '${qtyVal}' to '${doubled}' for matching Order '${updated[mapping.order]}'.`,
           );
         }
       }
@@ -900,7 +865,7 @@ export function runCustomPromptCleaning(
       if (prev !== cleaned) {
         updated[mapping.material] = cleaned;
         aiLogs.push(
-          `[AI HEAL] Row ${idx + 1}: Stripped all interior spaces from material code. Formatted to '${cleaned}'.`,
+          `[FIX] Row ${idx + 1}: Stripped all interior spaces from material code. Formatted to '${cleaned}'.`,
         );
       }
     }
@@ -910,7 +875,7 @@ export function runCustomPromptCleaning(
 
   if (aiLogs.length === 0) {
     aiLogs.push(
-      "AI Prompt interpreted. No rows matched the filter criteria in instructions, or dataset was already compliant with instructions.",
+      "Command applied. No rows matched the filter criteria in instructions, or dataset was already compliant with instructions.",
     );
   }
 

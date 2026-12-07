@@ -14,7 +14,7 @@ import {
 import { useAppStore } from "@/lib/store";
 import { useTranslations } from "@/lib/translations";
 import { parseSOPDate } from "@/lib/scheduler";
-import { cn } from "@/lib/utils";
+import { cn, escapeHtml, toCsv } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   Calendar,
@@ -50,7 +50,7 @@ import { formatDateStr } from "@/lib/dateUtils";
 export const Route = createFileRoute("/monthly")({
   head: () => ({
     meta: [
-      { title: "Monthly Planner — CapaSolve" },
+      { title: "Monthly Planner | CapaSolve" },
       {
         name: "description",
         content: "Monthly capacity scheduler and post-optimization evaluation dashboard.",
@@ -118,14 +118,14 @@ function MonthlyPlannerPage() {
     return { year: today.getFullYear(), month: today.getMonth() };
   }, [processes, orders]);
 
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [currentMonth, setCurrentMonth] = useState<number>(5); // June
+  const [currentYear, setCurrentYear] = useState<number>(initialDate.year);
+  const [currentMonth, setCurrentMonth] = useState<number>(initialDate.month);
 
   // Selected Day Details Modal
   const [selectedDayDetails, setSelectedDayDetails] = useState<{
     dayStr: string;
     dayNum: number;
-    dayProcs: any[];
+    dayProcs: (typeof comparisons)[number][];
     isHoliday: boolean;
   } | null>(null);
 
@@ -146,8 +146,12 @@ function MonthlyPlannerPage() {
 
   // Export Modal states
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
-  const [exportStartDate, setExportStartDate] = useState<string>("2026-06-01");
-  const [exportEndDate, setExportEndDate] = useState<string>("2026-06-30");
+  const [exportStartDate, setExportStartDate] = useState<string>(() =>
+    formatDateStr(new Date(initialDate.year, initialDate.month, 1)),
+  );
+  const [exportEndDate, setExportEndDate] = useState<string>(() =>
+    formatDateStr(new Date(initialDate.year, initialDate.month + 1, 0)),
+  );
 
   const handleExportCSV = (start: string, end: string) => {
     const startDate = new Date(start);
@@ -190,8 +194,8 @@ function MonthlyPlannerPage() {
       return [
         c.orderId,
         c.processId,
-        `"${c.material.replace(/"/g, '""')}"`,
-        `"${c.processText.replace(/"/g, '""')}"`,
+        c.material,
+        c.processText,
         c.originalMachineId,
         c.scheduledMachineId,
         c.plannedStart ? c.plannedStart.toISOString() : "",
@@ -200,11 +204,11 @@ function MonthlyPlannerPage() {
         proc ? proc.totalTimeMin : 0,
         proc ? (proc.manpowerPct * 100).toFixed(0) : 0,
         c.status,
-        `"${(c.delayReason || "").replace(/"/g, '""')}"`,
+        c.delayReason || "",
       ];
     });
 
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvContent = toCsv([headers, ...rows]);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -280,7 +284,9 @@ function MonthlyPlannerPage() {
 
     const reportWindow = window.open("", "_blank");
     if (!reportWindow) {
-      toast.error("Popup blocked! Please allow popups to export the plan report.");
+      toast.error(
+        "Your browser blocked the report window. Allow pop-ups for this site and try again.",
+      );
       return;
     }
 
@@ -299,7 +305,7 @@ function MonthlyPlannerPage() {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>${titleLabel}</title>
+        <title>${escapeHtml(titleLabel)}</title>
         <style>
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -371,8 +377,8 @@ function MonthlyPlannerPage() {
       <body>
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <h1>${titleLabel}</h1>
-            <div class="subtitle">${rangeLabel}</div>
+            <h1>${escapeHtml(titleLabel)}</h1>
+            <div class="subtitle">${escapeHtml(rangeLabel)}</div>
           </div>
           <button class="no-print" onclick="window.print()" style="padding: 8px 16px; background: #2563eb; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
             ${language === "de" ? "Drucken / PDF Speichern" : "Print / Save PDF"}
@@ -484,15 +490,15 @@ function MonthlyPlannerPage() {
                   : "—";
                 return `
                 <tr>
-                  <td style="font-weight: 700; font-family: monospace;">${c.orderId}</td>
-                  <td>${c.processId}</td>
-                  <td style="max-width: 150px; font-weight: 600;">${c.material}</td>
-                  <td>Machine ${c.originalMachineId}</td>
-                  <td style="font-weight: 700;">Machine ${c.scheduledMachineId}</td>
-                  <td>${formattedStart}</td>
-                  <td>${formattedEnd}</td>
-                  <td><span class="badge ${badgeClass}">${c.status.replace("_", " ")}</span></td>
-                  <td style="color: #64748b; max-width: 200px;">${c.delayReason || "—"}</td>
+                  <td style="font-weight: 700; font-family: monospace;">${escapeHtml(c.orderId)}</td>
+                  <td>${escapeHtml(c.processId)}</td>
+                  <td style="max-width: 150px; font-weight: 600;">${escapeHtml(c.material)}</td>
+                  <td>Machine ${escapeHtml(c.originalMachineId)}</td>
+                  <td style="font-weight: 700;">Machine ${escapeHtml(c.scheduledMachineId)}</td>
+                  <td>${escapeHtml(formattedStart)}</td>
+                  <td>${escapeHtml(formattedEnd)}</td>
+                  <td><span class="badge ${badgeClass}">${escapeHtml(c.status.replace("_", " "))}</span></td>
+                  <td style="color: #64748b; max-width: 200px;">${escapeHtml(c.delayReason || "—")}</td>
                 </tr>
               `;
               })
@@ -515,7 +521,7 @@ function MonthlyPlannerPage() {
   const [inputOperatorCap, setInputOperatorCap] = useState<number>(200);
   const [inputIsHoliday, setInputIsHoliday] = useState<boolean>(false);
 
-  const handleOpenEditDialog = (cd: any) => {
+  const handleOpenEditDialog = (cd: (typeof calendarDays)[number]) => {
     setEditingDay(cd);
     setInputSetterCap(cd.setterCap);
     setInputOperatorCap(cd.operatorCap);
@@ -812,7 +818,7 @@ function MonthlyPlannerPage() {
           isManual: p.isManual,
         };
       })
-      .filter(Boolean) as Array<NonNullable<ReturnType<(typeof processes)[number] | any>>>;
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
   }, [processes, orders, orderMap, language, dailyCapacities]);
 
   // Calendar day cells calculations
@@ -1484,11 +1490,18 @@ function MonthlyPlannerPage() {
                   onChange={(e) => setCurrentYear(parseInt(e.target.value, 10))}
                   className="bg-background border border-border/70 rounded px-2 py-0.5 text-xs font-bold font-mono focus:ring-1 focus:ring-primary cursor-pointer"
                 >
-                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((yNum) => (
-                    <option key={yNum} value={yNum}>
-                      {yNum}
-                    </option>
-                  ))}
+                  {Array.from(
+                    new Set([
+                      currentYear,
+                      ...Array.from({ length: 7 }, (_, i) => new Date().getFullYear() - 2 + i),
+                    ]),
+                  )
+                    .sort((a, b) => a - b)
+                    .map((yNum) => (
+                      <option key={yNum} value={yNum}>
+                        {yNum}
+                      </option>
+                    ))}
                 </select>
 
                 <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={handleNextMonth}>
@@ -1611,7 +1624,7 @@ function MonthlyPlannerPage() {
                     {/* Live Operations & Tasks inside day cell */}
                     {dayProcsList.length > 0 && !cd.isHoliday ? (
                       <div className="space-y-1 my-1">
-                        {dayProcsList.slice(0, 2).map((proc: any) => {
+                        {dayProcsList.slice(0, 2).map((proc) => {
                           const startTimeStr = proc.scheduledStart
                             ? new Date(proc.scheduledStart).toLocaleTimeString([], {
                                 hour: "2-digit",
@@ -1730,7 +1743,7 @@ function MonthlyPlannerPage() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <CalendarDays className="h-5 w-5 text-primary" />
-              Day Operations Details — {selectedDayDetails?.dayStr}
+              Operations on {selectedDayDetails?.dayStr}
             </DialogTitle>
             <DialogDescription className="text-xs">
               Review live scheduled start/end times, workstation assignments, and pin/unpin process
@@ -1745,7 +1758,7 @@ function MonthlyPlannerPage() {
                   No processes scheduled on this day.
                 </p>
               ) : (
-                selectedDayDetails.dayProcs.map((proc: any) => {
+                selectedDayDetails.dayProcs.map((proc) => {
                   const startTimeStr = proc.scheduledStart
                     ? new Date(proc.scheduledStart).toLocaleTimeString([], {
                         hour: "2-digit",
@@ -1783,7 +1796,7 @@ function MonthlyPlannerPage() {
                           )}
                         </div>
                         <p className="text-xs font-semibold">
-                          {proc.material} — {proc.processText}
+                          {proc.material}: {proc.processText}
                         </p>
                         <div className="flex items-center gap-3 text-[11px] text-muted-foreground font-mono">
                           <span>

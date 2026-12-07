@@ -11,7 +11,7 @@ import { getServerConfig } from "../config.server";
 // them in a .server.ts file. Use this pattern for server logic.
 
 export const getGreeting = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ name: z.string().min(1) }))
+  .validator(z.object({ name: z.string().min(1) }))
   .handler(async ({ data }) => {
     const config = getServerConfig();
     return {

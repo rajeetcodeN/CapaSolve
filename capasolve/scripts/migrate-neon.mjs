@@ -1,3 +1,7 @@
+/**
+ * BASELINE schema (idempotent: CREATE ... IF NOT EXISTS). Do not add new changes here —
+ * add a numbered file in ../migrations/ instead (applied by scripts/run-migrations.mjs).
+ */
 import { neon } from "@neondatabase/serverless";
 
 const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
@@ -195,18 +199,7 @@ async function runMigration() {
       );
     `;
 
-    await sql`
-      CREATE TABLE IF NOT EXISTS public.invitations (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        org_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE NOT NULL,
-        email TEXT NOT NULL,
-        role TEXT NOT NULL CHECK (role IN ('ADMIN', 'DEVELOPER', 'GUEST')),
-        token TEXT NOT NULL UNIQUE,
-        expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
-        accepted_at TIMESTAMPTZ
-      );
-    `;
+    // (invitations table is created in step 1)
 
     // 6. Machines & machine groups
     console.log("6. Creating machine_groups & machines...");
@@ -264,7 +257,9 @@ async function runMigration() {
     `;
 
     // 8. Scheduler configs, execution logs & subscriptions
-    console.log("8. Creating scheduler_configs, schedule_execution_logs, api_keys, subscriptions...");
+    console.log(
+      "8. Creating scheduler_configs, schedule_execution_logs, api_keys, subscriptions...",
+    );
     await sql`
       CREATE TABLE IF NOT EXISTS public.scheduler_configs (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -386,7 +381,10 @@ async function runMigration() {
       ORDER BY table_name;
     `;
     console.log("✅ Schema migration successfully completed on Neon Lakebase Postgres!");
-    console.log("Public tables in Neon DB:", tables.map((t) => t.table_name));
+    console.log(
+      "Public tables in Neon DB:",
+      tables.map((t) => t.table_name),
+    );
   } catch (err) {
     console.error("❌ Migration failed:", err);
     process.exit(1);

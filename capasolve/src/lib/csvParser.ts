@@ -86,7 +86,7 @@ export function parseCSVData(csvInput: unknown): ParsedCsvResult {
     const batchKey = `${orderCode}_${step}`;
 
     const qtyStr = String(row["Order QTY"] || "0").replace(/,/g, "");
-    const qty = parseFloat(qtyStr) || 0;
+    const qty = toSafeNumber(qtyStr, 0);
 
     const sopDate = row["SOP Start Date"]?.trim() || "";
     const sopTime = row["SOP Start time"]?.trim() || "";
@@ -139,11 +139,11 @@ export function parseCSVData(csvInput: unknown): ParsedCsvResult {
         // Ignore date parsing failure
       }
     } else {
-      const baseQty = parseFloat(row["Base-Qty each process"] || "1") || 1;
-      const setupTimeMin = parseFloat(row["Set up Time (Not related to any qty)"] || "0") || 0;
-      const processTimeMin = parseFloat(row["Process time (related to qty)"] || "0") || 0;
+      const baseQty = toSafeNumber(row["Base-Qty each process"], 1) || 1;
+      const setupTimeMin = toSafeNumber(row["Set up Time (Not related to any qty)"], 0);
+      const processTimeMin = toSafeNumber(row["Process time (related to qty)"], 0);
       const rawManpowerUtil = row["Manpwer Utilization"] || row["Manpower Utilization"] || "0";
-      const manpowerUtilizationMin = parseFloat(String(rawManpowerUtil).replace(/,/g, "")) || 0;
+      const manpowerUtilizationMin = toSafeNumber(String(rawManpowerUtil).replace(/,/g, ""), 0);
 
       batchMap.set(batchKey, {
         orderCode,
@@ -207,4 +207,10 @@ export function parseCSVData(csvInput: unknown): ParsedCsvResult {
   });
 
   return { orders, processes };
+}
+
+/** Parses a non-negative finite number; anything else (Infinity, NaN, negative, text) gives the fallback. */
+function toSafeNumber(value: string | undefined, fallback: number): number {
+  const n = parseFloat(value ?? "");
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }

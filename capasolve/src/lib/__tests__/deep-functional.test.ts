@@ -1,4 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import type { NeonScheduleData } from "../db-service";
+
+// Tenant-scoped in-memory stand-in for the Postgres-backed schedule storage.
+const tenantStore = new Map<string, NeonScheduleData>();
+vi.mock("../db-service", () => ({
+  fetchScheduleFromNeonDB: async (orgId: string) =>
+    tenantStore.has(orgId)
+      ? { success: true, data: structuredClone(tenantStore.get(orgId)) }
+      : { success: false, data: null },
+  syncScheduleToNeonDB: async (orgId: string, _name: string, data: NeonScheduleData) => {
+    tenantStore.set(orgId, structuredClone(data));
+    return { success: true, scheduleId: "s-" + orgId };
+  },
+}));
 import { generateSchedule } from "../scheduler";
 import { PERMISSIONS_BY_ROLE } from "../permissions";
 import { handleScheduleSolveApi } from "../../api/v1/schedule";
@@ -20,7 +34,14 @@ describe("Production Pre-Release Deep Functional Suite", () => {
     p: Partial<OrderProcess> &
       Pick<
         OrderProcess,
-        "id" | "orderId" | "processId" | "machineId" | "setupTimeMin" | "processTimeMin" | "sumV2" | "totalTimeMin"
+        | "id"
+        | "orderId"
+        | "processId"
+        | "machineId"
+        | "setupTimeMin"
+        | "processTimeMin"
+        | "sumV2"
+        | "totalTimeMin"
       >,
   ): OrderProcess => ({
     processText: `Operation ${p.processId}`,
@@ -272,7 +293,7 @@ describe("Production Pre-Release Deep Functional Suite", () => {
       mode: "full" as const,
     };
 
-    const apiRes = handleScheduleSolveApi(payload);
+    const apiRes = handleScheduleSolveApi(payload, "ENTERPRISE");
     expect(apiRes.success).toBe(true);
     expect(apiRes.data?.totalSlots).toBeGreaterThan(0);
     expect(typeof apiRes.data?.solveTimeMs).toBe("number");
@@ -290,29 +311,33 @@ describe("Production Pre-Release Deep Functional Suite", () => {
       sopStartDate: "2026-11-01",
       sopStartTime: "08:00:00",
     };
-    const postRes = await handlePostOrdersApi({ orders: [newOrder] });
-    expect(postRes.success).toBe(true);
+    const postRes = await handlePostOrdersApi("org-erp", { orders: [newOrder] });
+    expect(postRes.status).toBe(200);
 
-    const getRes = await handleGetOrdersApi("ERP-SYNC-999");
+    const getRes = await handleGetOrdersApi("org-erp", "ERP-SYNC-999");
     expect(getRes.success).toBe(true);
     expect(getRes.data.orders.some((o) => o.id === "ERP-SYNC-999")).toBe(true);
 
-    const delRes = await handleDeleteOrderApi("ERP-SYNC-999");
-    expect(delRes.success).toBe(true);
-    expect(delRes.data?.removed).toBe(true);
+    // Another tenant must not see it
+    const otherTenant = await handleGetOrdersApi("org-other");
+    expect(otherTenant.data.orders).toHaveLength(0);
+
+    const delRes = await handleDeleteOrderApi("org-erp", "ERP-SYNC-999");
+    expect(delRes.status).toBe(200);
   });
 
   // -------------------------------------------------------------
   // Test FUNC-5.1: Shop Floor Execution Lifecycle Transitions
   // -------------------------------------------------------------
   it("FUNC-5.1: Shop Floor MES Execution Lifecycle Transitions", () => {
-    const testProcesses: any[] = [
+    // Only the fields the stats calculation reads are needed here.
+    const testProcesses: Partial<OrderProcess>[] = [
       { orderId: "O-1", processId: 10, executionStatus: "QUEUED" },
       { orderId: "O-1", processId: 20, executionStatus: "IN_PROGRESS" },
       { orderId: "O-1", processId: 30, executionStatus: "COMPLETED" },
       { orderId: "O-1", processId: 40, executionStatus: "PAUSED" },
     ];
-    const stats = calculateExecutionStats(testProcesses);
+    const stats = calculateExecutionStats(testProcesses as OrderProcess[]);
     expect(stats.queued).toBe(1);
     expect(stats.running).toBe(1);
     expect(stats.done).toBe(1);

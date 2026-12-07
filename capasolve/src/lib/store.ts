@@ -21,6 +21,7 @@ import {
   OrderProcess,
   OrderPriority,
   ScheduleSlot,
+  MachineDowntime,
   OptimizationMode,
   SetupMatrixRule,
   HoldReason,
@@ -34,14 +35,9 @@ import { ColumnMapping } from "./dataCleaner";
 import { createServerFn } from "@tanstack/react-start";
 import { saveStateToCloud, loadStateFromCloud } from "./sync.server";
 import { toast } from "sonner";
-import { neonAuth } from "./neon-auth";
+import { neonAuth, type NeonAuthUser } from "./neon-auth";
+import type { NeonScheduleData } from "./db-service";
 import { runOptimizeScheduleServer } from "./api/schedules.server";
-import {
-  syncScheduleToNeonDB,
-  fetchScheduleFromNeonDB,
-  fetchMachinesFromNeonDB,
-  saveMachineToNeonDB,
-} from "./db-service";
 
 import { DEFAULT_CSV_CONTENT } from "./default-csv";
 
@@ -50,6 +46,7 @@ import { ExecutionStats, calculateExecutionStats } from "./executionStats";
 import { parseCSVData, ParsedCsvResult } from "./csvParser";
 
 import { SolverWorkerInput } from "./solver.worker";
+import { getErrorMessage, toCsv } from "./utils";
 
 export { DEFAULT_MATERIALS_INVENTORY, SEED_GROUPS, SEED_MACHINES };
 export { calculateExecutionStats };
@@ -60,6 +57,146 @@ export { parseCSVData };
  * Offloads compute-intensive finite capacity schedule solving to a background Web Worker,
  * keeping the main React UI thread fluid and responsive at 60 FPS even with 10,000+ operations.
  */
+type CloudPayloadSource = Pick<
+  AppState,
+  | "orders"
+  | "processes"
+  | "machines"
+  | "machineGroups"
+  | "setupMatrixRules"
+  | "materialsInventory"
+  | "machineDowntimes"
+  | "optimizationMode"
+  | "groupSerialization"
+  | "allowProcessOverlap"
+  | "allowSopOverride"
+  | "maxUtilizeResources"
+  | "maxPreponeWeeks"
+  | "globalSetterCapacity"
+  | "globalOperatorCapacity"
+  | "dailyCapacities"
+>;
+
+/** Everything that makes up the shared plan. UI preferences (theme, language) stay per browser. */
+function buildCloudPayload(s: CloudPayloadSource) {
+  return {
+    orders: s.orders,
+    processes: s.processes,
+    machines: s.machines,
+    machineGroups: s.machineGroups,
+    setupMatrixRules: s.setupMatrixRules,
+    materialsInventory: s.materialsInventory,
+    machineDowntimes: s.machineDowntimes,
+    optimizationMode: s.optimizationMode,
+    groupSerialization: s.groupSerialization,
+    allowProcessOverlap: s.allowProcessOverlap,
+    allowSopOverride: s.allowSopOverride,
+    maxUtilizeResources: s.maxUtilizeResources,
+    maxPreponeWeeks: s.maxPreponeWeeks,
+    globalSetterCapacity: s.globalSetterCapacity,
+    globalOperatorCapacity: s.globalOperatorCapacity,
+    dailyCapacities: s.dailyCapacities,
+  };
+}
+
+/** FNV-1a; only used to tell whether the plan changed, not for security. */
+function hashText(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${text.length}:${(h >>> 0).toString(16)}`;
+}
+
+/**
+ * Fingerprint of what people edit. Dates, status and machine set by the solver are left out
+ * (except for manual overrides), so re-solving a loaded plan does not count as a local change.
+ */
+function planHash(s: CloudPayloadSource): string {
+  const payload = buildCloudPayload(s);
+  const processes = payload.processes.map((p) => {
+    if (p.isManual) return p;
+    const { status: _s, scheduledStart: _a, scheduledEnd: _b, machineId, ...rest } = p;
+    return { ...rest, machineId: p.originalMachineId || machineId };
+  });
+  return hashText(JSON.stringify({ ...payload, processes }));
+}
+
+/** True when the local plan differs from what was last loaded or saved (or from a fresh workspace). */
+function hasUnsavedChanges(s: AppState): boolean {
+  const baseline = s.cloudSyncedHash ?? planHash(useAppStore.getInitialState());
+  return planHash(s) !== baseline;
+}
+
+async function getAccessToken(): Promise<string | null> {
+  const {
+    data: { session },
+  } = await neonAuth.getSession();
+  return session?.access_token ?? null;
+}
+
+function applyCloudState(cloud: Partial<NeonScheduleData>, version: string | null) {
+  const initial = useAppStore.getInitialState();
+  const local = useAppStore.getState();
+  useAppStore.setState({
+    orders: cloud.orders ?? [],
+    processes: cloud.processes ?? [],
+    // Plans saved before machines were included keep the machines already in this browser.
+    machines: cloud.machines ?? local.machines,
+    machineGroups: cloud.machineGroups ?? local.machineGroups,
+    setupMatrixRules: cloud.setupMatrixRules ?? local.setupMatrixRules,
+    materialsInventory: cloud.materialsInventory ?? local.materialsInventory,
+    machineDowntimes: cloud.machineDowntimes ?? [],
+    optimizationMode: (cloud.optimizationMode as OptimizationMode) || "full",
+    groupSerialization: cloud.groupSerialization ?? false,
+    allowProcessOverlap: cloud.allowProcessOverlap ?? true,
+    allowSopOverride: cloud.allowSopOverride ?? true,
+    maxUtilizeResources: cloud.maxUtilizeResources ?? true,
+    maxPreponeWeeks: cloud.maxPreponeWeeks || 0,
+    globalSetterCapacity: cloud.globalSetterCapacity ?? initial.globalSetterCapacity,
+    globalOperatorCapacity: cloud.globalOperatorCapacity ?? initial.globalOperatorCapacity,
+    dailyCapacities: cloud.dailyCapacities || {},
+  });
+  useAppStore.setState({
+    cloudVersion: version,
+    cloudSyncedHash: planHash(useAppStore.getState()),
+  });
+  useAppStore.getState().runScheduler();
+}
+
+/** Sets each process's machine, dates and status from the slots the solver produced. */
+function applySlotTimes(processes: OrderProcess[], slots: ScheduleSlot[]): OrderProcess[] {
+  const times = new Map<string, { start: Date; end: Date; machineId: string }>();
+  for (const slot of slots) {
+    const start = new Date(`${slot.date}T${String(slot.hourStart).padStart(2, "0")}:00:00`);
+    const end = new Date(start.getTime() + 3600000);
+    const existing = times.get(slot.processId);
+    if (!existing) {
+      times.set(slot.processId, { start, end, machineId: slot.machineId });
+    } else {
+      if (start < existing.start) existing.start = start;
+      if (end > existing.end) existing.end = end;
+    }
+  }
+  return processes.map((p) => {
+    const t = times.get(p.id);
+    if (!t)
+      return p.isManual
+        ? p
+        : { ...p, status: "UNSCHEDULED" as const, scheduledStart: null, scheduledEnd: null };
+    return {
+      ...p,
+      machineId: t.machineId,
+      status: "SCHEDULED" as const,
+      scheduledStart: t.start.toISOString(),
+      scheduledEnd: t.end.toISOString(),
+    };
+  });
+}
+
+let autoLoadInFlight = false;
+
 export function runSolverInWorker(
   input: SolverWorkerInput,
 ): Promise<{ slots: ScheduleSlot[]; warnings: string[] }> {
@@ -126,25 +263,6 @@ export const getCsvSeed = createServerFn({ method: "GET" }).handler(async () => 
     return DEFAULT_CSV_CONTENT;
   }
 });
-
-// Seed static machine data matching Excel screenshots and CSV
-
-const initialData = parseCSVData(DEFAULT_CSV_CONTENT);
-const initialResult = generateSchedule(
-  initialData.orders,
-  initialData.processes.map((p) => ({
-    ...p,
-    status: "UNSCHEDULED" as const,
-    scheduledStart: null,
-    scheduledEnd: null,
-  })),
-  SEED_MACHINES,
-  "full",
-  false,
-  true,
-  true,
-  true,
-);
 
 export interface NotificationItem {
   id: string;
@@ -217,6 +335,12 @@ interface AppState {
 
   setupMatrixRules: SetupMatrixRule[];
   addSetupMatrixRule: (rule: Omit<SetupMatrixRule, "id">) => void;
+  /** Planned maintenance per machine; the solver keeps these days free on that machine only. */
+  machineDowntimes: MachineDowntime[];
+  addMachineDowntime: (downtime: Omit<MachineDowntime, "id">) => void;
+  removeMachineDowntime: (id: string) => void;
+  /** Adds a workstation. Returns false when the ID is already in use. */
+  addMachine: (machine: Machine) => boolean;
   deleteSetupMatrixRule: (id: string) => void;
   importSetupMatrixRules: (rules: SetupMatrixRule[]) => void;
   exportSetupMatrixRulesCSV: () => string;
@@ -316,11 +440,19 @@ interface AppState {
   resetAllExecutionStatuses: () => void;
   isCloudSaving: boolean;
   isCloudLoading: boolean;
-  saveToCloud: () => Promise<void>;
+  /** `userId:orgId` that this browser's workspace belongs to; see claimLocalWorkspace. */
+  workspaceOwner: string | null;
+  /** Version of the cloud plan this browser last loaded or saved; null if never synced. */
+  cloudVersion: string | null;
+  /** Fingerprint of the plan at the last load or save, used to detect unsaved local changes. */
+  cloudSyncedHash: string | null;
+  saveToCloud: (options?: { force?: boolean }) => Promise<void>;
   loadFromCloud: () => Promise<void>;
+  /** Called after sign-in: loads the saved plan unless that would discard unsaved local work. */
+  autoLoadFromCloud: () => Promise<void>;
 
   // SaaS States
-  user: any | null;
+  user: NeonAuthUser | null;
   organization: { id: string; name: string; plan: "FREE" | "PRO" | "ENTERPRISE" } | null;
   role: "ADMIN" | "DEVELOPER" | "GUEST";
   plan: "FREE" | "PRO" | "ENTERPRISE";
@@ -332,7 +464,7 @@ interface AppState {
     role: "ADMIN" | "DEVELOPER" | "GUEST";
   }>;
 
-  setUser: (user: any | null) => void;
+  setUser: (user: NeonAuthUser | null) => void;
   setOrganization: (
     org: { id: string; name: string; plan: "FREE" | "PRO" | "ENTERPRISE" } | null,
   ) => void;
@@ -543,6 +675,29 @@ export const useAppStore = create<AppState>()(
           description: "Heavy Die Tooling Changeover",
         },
       ],
+      machineDowntimes: [],
+      addMachineDowntime: (downtime) => {
+        const id = `dt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        set((s) => ({ machineDowntimes: [...(s.machineDowntimes || []), { id, ...downtime }] }));
+        get().runScheduler();
+      },
+      removeMachineDowntime: (id) => {
+        set((s) => ({ machineDowntimes: (s.machineDowntimes || []).filter((d) => d.id !== id) }));
+        get().runScheduler();
+      },
+
+      addMachine: (machine) => {
+        const id = machine.id.trim();
+        if (!id || get().machines.some((m) => m.id === id)) return false;
+        set((s) => ({
+          machines: [
+            ...s.machines,
+            { id, name: machine.name.trim() || id, machineGroupId: machine.machineGroupId },
+          ],
+        }));
+        return true;
+      },
+
       addSetupMatrixRule: (rule: Omit<SetupMatrixRule, "id">) => {
         const newRule: SetupMatrixRule = {
           id: `sm-${Date.now()}`,
@@ -564,14 +719,16 @@ export const useAppStore = create<AppState>()(
       },
       exportSetupMatrixRulesCSV: () => {
         const rules = get().setupMatrixRules || [];
-        const headers = "fromMaterial,toMaterial,machineGroupId,setupTimeMin,description\n";
-        const rows = rules
-          .map(
-            (r) =>
-              `"${r.fromMaterial}","${r.toMaterial}","${r.machineGroupId || ""}","${r.setupTimeMin}","${(r.description || "").replace(/"/g, '""')}"`,
-          )
-          .join("\n");
-        return headers + rows;
+        return toCsv([
+          ["fromMaterial", "toMaterial", "machineGroupId", "setupTimeMin", "description"],
+          ...rules.map((r) => [
+            r.fromMaterial,
+            r.toMaterial,
+            r.machineGroupId || "",
+            r.setupTimeMin,
+            r.description || "",
+          ]),
+        ]);
       },
 
       materialsInventory: DEFAULT_MATERIALS_INVENTORY,
@@ -595,10 +752,11 @@ export const useAppStore = create<AppState>()(
             m.sku.toLowerCase().includes(cleanSku),
         );
 
+        // Materials missing from the inventory list are not tracked; nothing is assumed about stock.
         if (!item) {
           return {
-            readiness: "READY" as MaterialReadiness,
-            available: requiredQty * 2,
+            readiness: "UNTRACKED" as MaterialReadiness,
+            available: 0,
             reserved: 0,
             required: requiredQty,
             shortage: 0,
@@ -751,7 +909,7 @@ export const useAppStore = create<AppState>()(
         const priority: OrderPriority = orderData.priority || "Med";
 
         let existingOrder = get().orders.find((o) => o.orderId === orderIdStr);
-        let newOrders = [...get().orders];
+        const newOrders = [...get().orders];
         if (!existingOrder) {
           existingOrder = {
             id: `ord-${Date.now()}-${orderIdStr}`,
@@ -803,27 +961,21 @@ export const useAppStore = create<AppState>()(
         const orderIdStr = String(orderData.orderId).trim();
         const priority: OrderPriority = orderData.priority || "Med";
 
-        let existingOrder = get().orders.find((o) => o.orderId === orderIdStr);
-        let newOrders = [...get().orders];
-        if (!existingOrder) {
-          const created: Order = {
-            id: `ord-${Date.now()}-${orderIdStr}`,
-            orderId: orderIdStr,
-            material: orderData.material,
-            sopStartDate: orderData.sopStartDate || new Date().toISOString(),
-            sopStartTime: orderData.sopStartTime || "08:00:00",
-            orderQty: orderData.orderQty,
-            priority,
-            customerDueDate: orderData.customerDueDate,
-          };
-          existingOrder = created;
-          newOrders.push(created);
-        } else {
-          existingOrder.orderQty = orderData.orderQty;
-          existingOrder.material = orderData.material;
-          if (orderData.priority) existingOrder.priority = orderData.priority;
-          if (orderData.customerDueDate) existingOrder.customerDueDate = orderData.customerDueDate;
+        if (get().orders.some((o) => o.orderId === orderIdStr || o.id === orderIdStr)) {
+          toast.error(`Order ${orderIdStr} already exists. Use a different order ID.`);
+          return;
         }
+        const newOrder: Order = {
+          id: `ord-${Date.now()}-${orderIdStr}`,
+          orderId: orderIdStr,
+          material: orderData.material,
+          sopStartDate: orderData.sopStartDate || new Date().toISOString(),
+          sopStartTime: orderData.sopStartTime || "08:00:00",
+          orderQty: orderData.orderQty,
+          priority,
+          customerDueDate: orderData.customerDueDate,
+        };
+        const newOrders = [...get().orders, newOrder];
 
         const newProcesses: OrderProcess[] = steps.map((step) => {
           const baseQty = 1;
@@ -838,7 +990,7 @@ export const useAppStore = create<AppState>()(
           return {
             id: `proc-${Date.now()}-${orderIdStr}-${step.processId}`,
             orderId: orderIdStr,
-            priority: existingOrder?.priority || priority,
+            priority: newOrder.priority || priority,
             processId: Number(step.processId),
             machineId: step.machineId,
             originalMachineId: step.machineId,
@@ -953,14 +1105,13 @@ export const useAppStore = create<AppState>()(
 
       releaseAllScheduled: () => {
         set((s) => ({
+          // Only steps that have not started move to PLANNED; started or finished work is kept.
           processes: s.processes.map((p) => {
-            if (p.status === "SCHEDULED") {
-              return { ...p, executionStatus: "PLANNED" };
-            }
-            return { ...p, executionStatus: "QUEUED" };
+            const untouched = !p.executionStatus || p.executionStatus === "QUEUED";
+            return p.status === "SCHEDULED" && untouched ? { ...p, executionStatus: "PLANNED" } : p;
           }),
         }));
-        toast.success("Released all scheduled operations to the shop floor queue!");
+        toast.success("All scheduled operations released to the shop floor.");
       },
 
       simulateShopFloorProgress: () => {
@@ -1046,17 +1197,19 @@ export const useAppStore = create<AppState>()(
             get().loadFromCSVText(csvText);
             return;
           }
-        } catch (_) {}
+        } catch (_) {
+          // Server seed unavailable — fall back to the bundled CSV below.
+        }
         // Fallback to static bundled CSV content
         get().loadFromCSVText(DEFAULT_CSV_CONTENT);
       },
 
       runScheduler: async () => {
-        let {
+        let { optimizationMode } = get();
+        const {
           orders,
           processes,
           machines,
-          optimizationMode,
           groupSerialization,
           allowProcessOverlap,
           allowSopOverride,
@@ -1107,7 +1260,7 @@ export const useAppStore = create<AppState>()(
                 orders,
                 processes: resetProcesses,
                 machines,
-                optimizeMode: optimizationMode as any,
+                optimizeMode: optimizationMode,
                 groupSerialization,
                 allowProcessOverlap,
                 allowSopOverride,
@@ -1116,6 +1269,8 @@ export const useAppStore = create<AppState>()(
                 globalSetterCapacity,
                 globalOperatorCapacity,
                 maxPreponeWeeks: maxPreponeWeeks || 0,
+                setupMatrixRules: get().setupMatrixRules || [],
+                machineDowntimes: get().machineDowntimes || [],
               },
             });
 
@@ -1144,6 +1299,7 @@ export const useAppStore = create<AppState>()(
             globalOperatorCapacity,
             maxPreponeWeeks: maxPreponeWeeks || 0,
             rules: get().setupMatrixRules || [],
+            machineDowntimes: get().machineDowntimes || [],
           };
 
           let workerRanSuccessfully = false;
@@ -1173,47 +1329,15 @@ export const useAppStore = create<AppState>()(
               globalOperatorCapacity,
               maxPreponeWeeks || 0,
               get().setupMatrixRules || [],
+              undefined,
+              get().machineDowntimes || [],
             );
             slots = result.slots;
             warnings = result.warnings;
           }
         }
 
-        // Map slot start/end ranges back to each process
-        const processTimeMap = new Map<string, { start: Date; end: Date; machineId: string }>();
-
-        slots.forEach((slot) => {
-          const slotStart = new Date(
-            `${slot.date}T${String(slot.hourStart).padStart(2, "0")}:00:00`,
-          );
-          const slotEnd = new Date(slotStart.getTime() + 3600000);
-
-          const existing = processTimeMap.get(slot.processId);
-          if (!existing) {
-            processTimeMap.set(slot.processId, {
-              start: slotStart,
-              end: slotEnd,
-              machineId: slot.machineId,
-            });
-          } else {
-            if (slotStart < existing.start) existing.start = slotStart;
-            if (slotEnd > existing.end) existing.end = slotEnd;
-          }
-        });
-
-        const finalProcesses = resetProcesses.map((p) => {
-          const timeInfo = processTimeMap.get(p.id);
-          if (timeInfo) {
-            return {
-              ...p,
-              machineId: timeInfo.machineId,
-              status: "SCHEDULED" as const,
-              scheduledStart: timeInfo.start.toISOString(),
-              scheduledEnd: timeInfo.end.toISOString(),
-            };
-          }
-          return p;
-        });
+        const finalProcesses = applySlotTimes(resetProcesses, slots);
 
         set({
           processes: finalProcesses,
@@ -1268,14 +1392,13 @@ export const useAppStore = create<AppState>()(
           get().globalOperatorCapacity,
           get().maxPreponeWeeks || 0,
           get().setupMatrixRules || [],
+          undefined,
+          get().machineDowntimes || [],
         );
 
-        let finalSlots = result.slots;
-        let finalProcesses = updatedProcesses;
-
         set({
-          processes: finalProcesses,
-          slots: finalSlots,
+          processes: applySlotTimes(updatedProcesses, result.slots),
+          slots: result.slots,
           warnings: result.warnings,
         });
       },
@@ -1317,127 +1440,124 @@ export const useAppStore = create<AppState>()(
       isCloudSaving: false,
       isCloudLoading: false,
 
-      saveToCloud: async () => {
-        const {
-          orders,
-          processes,
-          optimizationMode,
-          groupSerialization,
-          allowProcessOverlap,
-          allowSopOverride,
-          maxUtilizeResources,
-          language,
-          maxPreponeWeeks,
-          globalSetterCapacity,
-          globalOperatorCapacity,
-          dailyCapacities,
-          organization,
-        } = get();
+      workspaceOwner: null,
+      cloudVersion: null,
+      cloudSyncedHash: null,
 
-        if (!organization) {
+      saveToCloud: async (options) => {
+        const state = get();
+        if (!state.organization) {
           toast.error("No active organization found to save schedule to.");
           return;
         }
 
         set({ isCloudSaving: true });
-
+        let retryWithForce = false;
         try {
-          const payload = {
-            orders,
-            processes,
-            optimizationMode,
-            groupSerialization,
-            allowProcessOverlap,
-            allowSopOverride,
-            maxUtilizeResources,
-            language,
-            maxPreponeWeeks,
-            globalSetterCapacity,
-            globalOperatorCapacity,
-            dailyCapacities,
-          };
-
-          // 1. Sync to Neon Database Tables (schedules + schedule_data + scheduler_configs)
-          const dbRes = await syncScheduleToNeonDB(
-            organization.id,
-            "Primary Production Plan",
-            payload,
-          );
-
-          // 2. Storage backup fallback
-          const {
-            data: { session },
-          } = await neonAuth.getSession();
-          const token = session?.user?.id || "";
-          await saveStateToCloud({
-            data: { orgId: organization.id, stateJson: JSON.stringify(payload), token },
+          const token = await getAccessToken();
+          if (!token) {
+            toast.error("Your session has expired. Please sign in again.");
+            return;
+          }
+          const stateJson = JSON.stringify(buildCloudPayload(state));
+          const res = await saveStateToCloud({
+            data: {
+              token,
+              stateJson,
+              expectedVersion: state.cloudVersion,
+              force: options?.force ?? false,
+            },
           });
 
-          if (dbRes.success) {
-            toast.success("Successfully saved schedule to Neon Database!");
+          if (res.success) {
+            set({ cloudVersion: res.version, cloudSyncedHash: planHash(state) });
+            toast.success("Schedule saved.");
+            return;
+          }
+          if ("conflict" in res && res.conflict) {
+            retryWithForce = window.confirm(
+              "Someone else saved this plan after you last loaded it.\n\n" +
+                "OK: replace their version with yours.\n" +
+                "Cancel: keep their version. Your changes stay in this browser; use Load from Cloud to see theirs.",
+            );
           } else {
-            console.error("Neon DB Save Warning:", dbRes.error);
-            toast.success("Saved schedule to Neon storage!");
+            toast.error(res.error || "Could not save schedule.");
           }
         } catch (err) {
           console.error("Cloud save exception:", err);
-          toast.error("An error occurred while saving to Neon.");
+          toast.error("Could not save the schedule. Check your connection and try again.");
         } finally {
           set({ isCloudSaving: false });
         }
+        if (retryWithForce) await get().saveToCloud({ force: true });
       },
 
       loadFromCloud: async () => {
-        const { organization } = get();
-        if (!organization) {
+        const state = get();
+        if (!state.organization) {
           toast.error("No active organization found to load schedule from.");
+          return;
+        }
+        if (
+          hasUnsavedChanges(state) &&
+          !window.confirm(
+            "Loading replaces the plan in this browser with the saved one. Unsaved changes here will be lost. Continue?",
+          )
+        ) {
           return;
         }
 
         set({ isCloudLoading: true });
         try {
-          // 1. First attempt to load from Neon Database Tables
-          const dbRes = await fetchScheduleFromNeonDB(organization.id);
-          let state = dbRes.data;
-
-          // 2. Fallback to Storage JSON if DB data not found
-          if (!state) {
-            const {
-              data: { session },
-            } = await neonAuth.getSession();
-            const token = session?.user?.id || "";
-            const res = await loadStateFromCloud({ data: { orgId: organization.id, token } });
-            if (res.success && res.data) {
-              state = JSON.parse(res.data);
-            }
+          const token = await getAccessToken();
+          if (!token) {
+            toast.error("Your session has expired. Please sign in again.");
+            return;
           }
-
-          if (state) {
-            set({
-              orders: state.orders || [],
-              processes: state.processes || [],
-              optimizationMode: (state.optimizationMode as OptimizationMode) || "full",
-              groupSerialization: state.groupSerialization ?? false,
-              allowProcessOverlap: state.allowProcessOverlap ?? true,
-              allowSopOverride: state.allowSopOverride ?? true,
-              maxUtilizeResources: state.maxUtilizeResources ?? true,
-              language: state.language || "en",
-              maxPreponeWeeks: state.maxPreponeWeeks || 0,
-              globalSetterCapacity: state.globalSetterCapacity ?? 100,
-              globalOperatorCapacity: state.globalOperatorCapacity ?? 200,
-              dailyCapacities: state.dailyCapacities || {},
-            });
-
-            get().runScheduler();
-            toast.success("Successfully loaded schedule from Neon Database!");
-          } else {
-            toast.info("No saved schedule found in Neon.");
+          const res = await loadStateFromCloud({ data: { token } });
+          if (!res.success) {
+            toast.error(res.error || "Could not load schedule.");
+            return;
           }
+          if (!res.data) {
+            toast.info("No saved schedule yet. Use Save to Cloud to store this plan.");
+            return;
+          }
+          applyCloudState(JSON.parse(res.data) as Partial<NeonScheduleData>, res.version);
+          toast.success("Schedule loaded.");
         } catch (err) {
           console.error("Cloud load exception:", err);
-          toast.error("An error occurred while loading from Neon.");
+          toast.error("Could not load the schedule. Check your connection and try again.");
         } finally {
           set({ isCloudLoading: false });
+        }
+      },
+
+      autoLoadFromCloud: async () => {
+        if (autoLoadInFlight || !get().organization) return;
+        autoLoadInFlight = true;
+        try {
+          const token = await getAccessToken();
+          if (!token) return;
+          const res = await loadStateFromCloud({ data: { token } });
+          if (!res.success || !res.data) return;
+
+          const current = get();
+          if (res.version && res.version === current.cloudVersion) return;
+
+          if (hasUnsavedChanges(current)) {
+            toast.info("A newer saved plan is available. Your local changes are kept.", {
+              action: { label: "Load saved plan", onClick: () => void get().loadFromCloud() },
+              duration: 15000,
+            });
+            return;
+          }
+          applyCloudState(JSON.parse(res.data) as Partial<NeonScheduleData>, res.version);
+          toast.success("Loaded your saved plan.");
+        } catch (err) {
+          console.warn("[sync] automatic load skipped:", err);
+        } finally {
+          autoLoadInFlight = false;
         }
       },
 
@@ -1513,9 +1633,9 @@ export const useAppStore = create<AppState>()(
           );
           get().runScheduler();
           return { success: true };
-        } catch (err: any) {
+        } catch (err) {
           console.error("Backup restore error:", err);
-          return { success: false, error: err.message || "Failed to restore backup." };
+          return { success: false, error: getErrorMessage(err) || "Failed to restore backup." };
         }
       },
     }),

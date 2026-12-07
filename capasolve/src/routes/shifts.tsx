@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useAppStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -96,7 +96,11 @@ const defaultMaintenance: MaintenanceBlock[] = [
   },
 ];
 
+// Not shown in production until shifts and maintenance feed into the solver.
 export const Route = createFileRoute("/shifts")({
+  beforeLoad: () => {
+    if (!import.meta.env.DEV) throw redirect({ to: "/dashboard" });
+  },
   component: ShiftsPage,
 });
 

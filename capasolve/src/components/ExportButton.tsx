@@ -11,7 +11,15 @@ import { useAppStore } from "@/lib/store";
 import { toast } from "sonner";
 import Papa from "papaparse";
 
-export function ExportButton({ variant = "outline", size = "sm" }: { variant?: any; size?: any }) {
+type ButtonProps = React.ComponentProps<typeof Button>;
+
+export function ExportButton({
+  variant = "outline",
+  size = "sm",
+}: {
+  variant?: ButtonProps["variant"];
+  size?: ButtonProps["size"];
+}) {
   const { orders, processes } = useAppStore();
 
   const handleExportCSV = () => {
@@ -39,7 +47,7 @@ export function ExportButton({ variant = "outline", size = "sm" }: { variant?: a
       };
     });
 
-    const csv = Papa.unparse(exportRows);
+    const csv = Papa.unparse(exportRows, { escapeFormulae: true });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -51,7 +59,7 @@ export function ExportButton({ variant = "outline", size = "sm" }: { variant?: a
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success("Schedule exported successfully to CSV!");
+    toast.success("Exported to CSV.");
   };
 
   const handleExportExcel = async () => {
@@ -103,8 +111,8 @@ export function ExportButton({ variant = "outline", size = "sm" }: { variant?: a
       XLSX.utils.book_append_sheet(wb, wsKpis, "KPI Summary");
 
       XLSX.writeFile(wb, `CapaSolve_Schedule_${new Date().toISOString().substring(0, 10)}.xlsx`);
-      toast.success("Schedule exported successfully to Excel (.xlsx)!");
-    } catch (err: any) {
+      toast.success("Exported to Excel.");
+    } catch (err) {
       console.error("Excel export error:", err);
       toast.error("Failed to generate Excel file.");
     }

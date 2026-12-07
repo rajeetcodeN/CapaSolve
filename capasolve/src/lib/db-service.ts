@@ -1,6 +1,16 @@
 import { sql, neonDb } from "./neon";
 import { neonAuth } from "./neon-auth";
-import { Order, OrderProcess, ScheduleSlot } from "./types";
+import {
+  Machine,
+  MachineGroup,
+  MachineDowntime,
+  MaterialInventoryItem,
+  Order,
+  OrderProcess,
+  ScheduleSlot,
+  SetupMatrixRule,
+} from "./types";
+import { getErrorMessage } from "./utils";
 
 export interface NeonScheduleData {
   orders: Order[];
@@ -17,6 +27,11 @@ export interface NeonScheduleData {
   globalSetterCapacity?: number;
   globalOperatorCapacity?: number;
   dailyCapacities?: Record<string, { setter: number; process: number; isHoliday?: boolean }>;
+  machines?: Machine[];
+  machineGroups?: MachineGroup[];
+  setupMatrixRules?: SetupMatrixRule[];
+  materialsInventory?: MaterialInventoryItem[];
+  machineDowntimes?: MachineDowntime[];
 }
 
 export type SupabaseScheduleData = NeonScheduleData;
@@ -28,18 +43,15 @@ export async function syncScheduleToNeonDB(
   orgId: string,
   scheduleName: string = "Primary Production Plan",
   data: NeonScheduleData,
+  userId: string | null = null,
+  options?: { expectedVersion?: string | null; force?: boolean },
 ) {
   try {
-    const {
-      data: { session },
-    } = await neonAuth.getSession();
-
-    const scheduleId = await neonDb.saveSchedule(
-      orgId,
-      scheduleName,
-      data,
-      session?.user?.id || null,
-    );
+    const saved = await neonDb.saveSchedule(orgId, scheduleName, data, userId, options);
+    if ("conflict" in saved) {
+      return { success: false, conflict: true, version: saved.version };
+    }
+    const { scheduleId, version } = saved;
 
     // Upsert scheduler configuration flags into Neon Postgres scheduler_configs
     await sql`
@@ -65,21 +77,21 @@ export async function syncScheduleToNeonDB(
         max_prepone_weeks = EXCLUDED.max_prepone_weeks;
     `;
 
-    return { success: true, scheduleId };
-  } catch (err: any) {
+    return { success: true, scheduleId, version };
+  } catch (err) {
     console.error("syncScheduleToNeonDB exception:", err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
 export async function fetchScheduleFromNeonDB(orgId: string) {
   try {
-    const data = await neonDb.loadSchedule(orgId);
-    if (!data) return { success: false, data: null };
-    return { success: true, data: data as NeonScheduleData };
-  } catch (err: any) {
+    const row = await neonDb.loadSchedule(orgId);
+    if (!row) return { success: false, data: null, version: null };
+    return { success: true, data: row.data as NeonScheduleData, version: row.version };
+  } catch (err) {
     console.error("fetchScheduleFromNeonDB exception:", err);
-    return { success: false, data: null };
+    return { success: false, data: null, version: null, error: true as const };
   }
 }
 
@@ -105,7 +117,7 @@ export async function fetchMachinesFromNeonDB(orgId: string) {
       groups: groups || [],
       machines: machines || [],
     };
-  } catch (err: any) {
+  } catch (err) {
     console.error("fetchMachinesFromNeonDB error:", err);
     return { success: false, groups: [], machines: [] };
   }
@@ -117,7 +129,7 @@ export async function saveMachineToNeonDB(
 ) {
   try {
     // 1. Ensure machine group exists in Neon
-    let group = await sql`
+    const group = await sql`
       SELECT id FROM public.machine_groups
       WHERE org_id = ${orgId} AND code = ${machine.machineGroupId}
       LIMIT 1;
@@ -147,9 +159,9 @@ export async function saveMachineToNeonDB(
     `;
 
     return { success: true };
-  } catch (err: any) {
+  } catch (err) {
     console.error("saveMachineToNeonDB error:", err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -177,7 +189,7 @@ export async function fetchCapacityFromNeonDB(orgId: string) {
       profile,
       overrides: overrides || [],
     };
-  } catch (err: any) {
+  } catch (err) {
     console.error("fetchCapacityFromNeonDB error:", err);
     return { success: false, profile: null, overrides: [] };
   }
@@ -192,7 +204,7 @@ export async function saveDailyOverrideToNeonDB(
   note?: string,
 ) {
   try {
-    let profiles = await sql`
+    const profiles = await sql`
       SELECT id FROM public.capacity_profiles
       WHERE org_id = ${orgId}
       LIMIT 1;
@@ -221,9 +233,9 @@ export async function saveDailyOverrideToNeonDB(
     `;
 
     return { success: true };
-  } catch (err: any) {
+  } catch (err) {
     console.error("saveDailyOverrideToNeonDB error:", err);
-    return { success: false, error: err.message };
+    return { success: false, error: getErrorMessage(err) };
   }
 }
 
@@ -273,7 +285,7 @@ export async function logExecutionToNeonDB(
   }
 }
 
-export async function syncSetupMatrixToNeonDB(orgId: string, rules: any[]) {
+export async function syncSetupMatrixToNeonDB(orgId: string, rules: SetupMatrixRule[]) {
   return { success: true };
 }
 

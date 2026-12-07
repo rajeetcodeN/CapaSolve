@@ -66,7 +66,7 @@ export function HourView({
         <div>
           <CardTitle className="text-base font-bold flex items-center gap-2 text-foreground">
             <Clock className="h-5 w-5 text-primary animate-spin-slow" />
-            Detailed Minute-Level Zoom —{" "}
+            Minute view:{" "}
             {new Date(dateStr).toLocaleDateString("en-US", {
               weekday: "short",
               month: "short",

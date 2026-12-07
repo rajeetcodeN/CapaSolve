@@ -29,7 +29,7 @@ import { toast } from "sonner";
 export const Route = createFileRoute("/kiosk")({
   head: () => ({
     meta: [
-      { title: "Operator Kiosk — CapaSolve" },
+      { title: "Operator Kiosk | CapaSolve" },
       { name: "description", content: "Touch-optimized Shop Floor Operator Workstation Kiosk." },
     ],
   }),
@@ -51,6 +51,8 @@ function OperatorKioskPage() {
   const [currentShift, setCurrentShift] = useState<string>("Shift 1 (06:00 - 13:00)");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
+  // The supervisor chooses the PIN when locking. It lives only in this tab's memory.
+  const [lockPin, setLockPin] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
@@ -176,15 +178,26 @@ function OperatorKioskPage() {
     toast.success(`Logged +${delta} completed pieces.`);
   };
 
-  const handlePinUnlock = () => {
-    if (pinInput === "1234" || pinInput === "0000") {
-      setIsLocked(false);
-      setPinModalOpen(false);
-      setPinInput("");
-      toast.success("Workstation unlocked.");
-    } else {
-      toast.error("Incorrect Station PIN. Use 1234 for demo.");
+  const handlePinSubmit = () => {
+    if (!/^\d{4}$/.test(pinInput)) {
+      toast.error("Enter 4 digits.");
+      return;
     }
+    if (!isLocked) {
+      setLockPin(pinInput);
+      setIsLocked(true);
+      toast.info("Station locked.");
+    } else if (pinInput === lockPin) {
+      setLockPin(null);
+      setIsLocked(false);
+      toast.success("Station unlocked.");
+    } else {
+      toast.error("Wrong PIN.");
+      setPinInput("");
+      return;
+    }
+    setPinModalOpen(false);
+    setPinInput("");
   };
 
   const materialStatus = useMemo(() => {
@@ -211,12 +224,6 @@ function OperatorKioskPage() {
                 <Radio className="w-4 h-4 animate-pulse text-emerald-400" />
                 CapaSolve Shop Floor Kiosk
               </span>
-              <Badge
-                variant="outline"
-                className="text-[10px] border-emerald-500/30 text-emerald-400 font-mono"
-              >
-                ONLINE • SYNCED
-              </Badge>
             </div>
             <div className="text-xs text-slate-400 font-mono mt-0.5">{currentShift}</div>
           </div>
@@ -252,12 +259,8 @@ function OperatorKioskPage() {
           {/* Station Lock */}
           <button
             onClick={() => {
-              if (isLocked) {
-                setPinModalOpen(true);
-              } else {
-                setIsLocked(true);
-                toast.info("Workstation locked. PIN required to reconfigure.");
-              }
+              setPinInput("");
+              setPinModalOpen(true);
             }}
             className={`p-2 rounded-xl border transition-all cursor-pointer ${
               isLocked
@@ -338,9 +341,9 @@ function OperatorKioskPage() {
                       Part / Material SKU
                     </span>
                     <span className="text-sm font-mono font-bold text-white truncate block">
-                      {activeProcess.order?.material || "100-024-830.01-00"}
+                      {activeProcess.order?.material || "–"}
                     </span>
-                    {materialStatus && (
+                    {materialStatus && materialStatus.readiness !== "UNTRACKED" && (
                       <span
                         className={`inline-block mt-1 text-[10px] font-bold px-1.5 py-0.2 rounded border ${
                           materialStatus.readiness === "READY"
@@ -351,7 +354,7 @@ function OperatorKioskPage() {
                         }`}
                       >
                         {materialStatus.readiness === "READY"
-                          ? "✓ Material Stock In Bin"
+                          ? "✓ Stock available"
                           : `⚠ ${materialStatus.readiness}`}
                       </span>
                     )}
@@ -375,7 +378,7 @@ function OperatorKioskPage() {
                       Target Due Date
                     </span>
                     <span className="text-sm font-bold text-white font-mono">
-                      {activeProcess.order?.sopStartDate || "2026-08-01"}
+                      {activeProcess.order?.sopStartDate || "–"}
                     </span>
                     <span className="text-[10px] text-amber-400 block mt-1 font-semibold">
                       Priority: {activeProcess.order?.priority || "Normal"}
@@ -593,15 +596,21 @@ function OperatorKioskPage() {
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-xs w-full shadow-2xl text-center">
             <Lock className="w-8 h-8 text-amber-400 mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-white mb-1">Workstation Locked</h3>
+            <h3 className="text-lg font-bold text-white mb-1">
+              {isLocked ? "Station locked" : "Lock station"}
+            </h3>
             <p className="text-xs text-slate-400 mb-4">
-              Enter 4-digit Station Supervisor PIN to unlock (Demo PIN: 1234).
+              {isLocked
+                ? "Enter the PIN used to lock this station."
+                : "Choose a 4-digit PIN. You will need it to unlock."}
             </p>
             <Input
               type="password"
               maxLength={4}
               value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
+              inputMode="numeric"
+              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ""))}
+              onKeyDown={(e) => e.key === "Enter" && handlePinSubmit()}
               placeholder="••••"
               className="text-center font-mono text-2xl tracking-widest bg-slate-950 border-slate-800 text-white h-12 mb-4"
               autoFocus
@@ -615,10 +624,10 @@ function OperatorKioskPage() {
                 Cancel
               </Button>
               <Button
-                onClick={handlePinUnlock}
+                onClick={handlePinSubmit}
                 className="flex-1 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
               >
-                Unlock
+                {isLocked ? "Unlock" : "Lock"}
               </Button>
             </div>
           </div>

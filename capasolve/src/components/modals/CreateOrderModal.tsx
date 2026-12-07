@@ -229,7 +229,7 @@ export const CreateOrderModal: React.FC<CreateOrderModalProps> = ({ isOpen, onCl
                 >
                   {machines.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.id} — {m.name} ({m.machineGroupId})
+                      {m.id} · {m.name} ({m.machineGroupId})
                     </option>
                   ))}
                 </select>

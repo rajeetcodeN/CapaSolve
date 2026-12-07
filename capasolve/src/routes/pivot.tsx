@@ -31,7 +31,7 @@ import { formatDateStr } from "@/lib/dateUtils";
 export const Route = createFileRoute("/pivot")({
   head: () => ({
     meta: [
-      { title: "Pivot Analytics — CapaSolve" },
+      { title: "Pivot Analytics | CapaSolve" },
       { name: "description", content: "Manufacturing scheduling load pivot grid." },
     ],
   }),
@@ -1284,7 +1284,7 @@ function PivotPage() {
               <CardHeader className="border-b border-border/50 pb-4">
                 <CardTitle className="flex items-center gap-2 text-base font-bold text-foreground">
                   <Table className="h-5 w-5 text-primary" />
-                  Raw SOP Load — Un-optimized (Excel/CSV Baseline)
+                  Raw SOP load, before optimization (from Excel/CSV)
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-0">

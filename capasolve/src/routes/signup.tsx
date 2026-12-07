@@ -10,8 +10,9 @@ import { toast } from "sonner";
 import { Factory, Rocket } from "lucide-react";
 
 import { neonAuth } from "@/lib/neon-auth";
-import { neonDb, sql } from "@/lib/neon";
-import { cn } from "@/lib/utils";
+import { getInvitationPreviewServerFn, acceptInvitationServerFn } from "@/lib/account.server";
+import { syncUserSession, savePendingSignup } from "@/lib/auth-service";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/signup")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -19,7 +20,7 @@ export const Route = createFileRoute("/signup")({
   }),
   head: () => ({
     meta: [
-      { title: "Start Free Trial — CapaSolve" },
+      { title: "Create a workspace | CapaSolve" },
       {
         name: "description",
         content: "Create your CapaSolve account and optimize your factory processes.",
@@ -39,15 +40,19 @@ function SignupPage() {
       : "");
 
   const { language } = useTranslations();
-  const { user, setRole, setUser, setOrganization } = useAppStore();
+  const { user } = useAppStore();
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [company, setCompany] = useState("");
   const [machines, setMachines] = useState("1-5");
-  const signupRole = "ADMIN";
   const [loading, setLoading] = useState(false);
+  const [agreed, setAgreed] = useState(false);
+  const consentMessage =
+    language === "de"
+      ? "Bitte stimmen Sie den Nutzungsbedingungen und der Datenschutzerklärung zu."
+      : "Please accept the Terms of Service and Privacy Policy.";
 
   const [inviteDetails, setInviteDetails] = useState<{
     orgName: string;
@@ -60,14 +65,14 @@ function SignupPage() {
     let isMounted = true;
     async function loadInvite() {
       try {
-        const res = await neonDb.getInvitationByToken(inviteToken);
-        if (res && isMounted) {
+        const res = await getInvitationPreviewServerFn({ data: { invite: inviteToken } });
+        if (res.success && isMounted) {
           setInviteDetails({
             orgName: res.orgName,
-            email: res.invitation.email,
-            role: res.invitation.role,
+            email: res.email,
+            role: res.role,
           });
-          setEmail(res.invitation.email);
+          setEmail(res.email);
           setCompany(res.orgName);
         } else if (isMounted) {
           toast.error("This invitation link is invalid or has expired.");
@@ -95,87 +100,80 @@ function SignupPage() {
       toast.error("Please fill in all required fields.");
       return;
     }
+    if (!agreed) {
+      toast.error(consentMessage);
+      return;
+    }
 
     setLoading(true);
     try {
-      const assignedRole = inviteDetails?.role || signupRole;
-      const assignedCompany = inviteDetails?.orgName || company;
-
       const { data: authData, error: authError } = await neonAuth.signUp(email, password, {
         full_name: name,
-        company_name: assignedCompany,
-        signup_role: assignedRole,
       });
 
-      if (authError || !authData.user) {
-        toast.error(authError?.message || "Signup failed.");
+      if (authError) {
+        toast.error(authError.message || "Signup failed.");
         return;
       }
 
-      setUser(authData.user as any);
+      if (!authData.session?.access_token) {
+        // Neon Auth requires email verification before a session is issued. Keep the invite and
+        // company name for the first sign-in, or the user would get a new empty workspace.
+        // With an invite the user joins that workspace; its name is never used for a new one.
+        savePendingSignup({
+          email,
+          invite: inviteDetails ? inviteToken : undefined,
+          companyName: inviteDetails ? undefined : company,
+          fullName: name,
+        });
+        toast.success(
+          language === "de"
+            ? "Konto erstellt. Bitte bestätigen Sie Ihre E-Mail-Adresse und melden Sie sich dann an."
+            : "Account created. Please verify your email address, then sign in.",
+        );
+        navigate({ to: "/login" });
+        return;
+      }
 
-      // 1. If this was an invitation signup, attach to existing organization!
+      // 1. Invitation signup: join the inviting organization (server checks the invited email)
       if (inviteToken && inviteDetails) {
-        const accepted = await neonDb.acceptInvitation(inviteToken, authData.user.id);
-        if (accepted) {
-          setOrganization({
-            id: accepted.orgId,
-            name: accepted.orgName,
-            plan: "FREE",
-          });
-          setRole(accepted.role as any);
-          toast.success(
-            language === "de"
-              ? `Willkommen bei ${accepted.orgName}!`
-              : `Welcome to ${accepted.orgName}!`,
-          );
-          navigate({ to: "/dashboard" });
-          return;
+        const accepted = await acceptInvitationServerFn({
+          data: { token: authData.session.access_token, invite: inviteToken },
+        });
+        if (!accepted.success) {
+          toast.error(accepted.error);
         }
       }
 
-      // 2. Otherwise provision new organization for admin creator
-      try {
-        const baseSlug =
-          company
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/(^-|-$)+/g, "") || "factory";
-        const slug = `${baseSlug}-${authData.user.id.substring(0, 6)}`;
+      // 2. Load (or, for new admins, provision) the workspace on the server
+      const synced = await syncUserSession(true, {
+        companyName: inviteDetails ? undefined : company,
+        fullName: name,
+      });
+      if (!synced) {
+        toast.error("Could not load your workspace. Please sign in again.");
+        navigate({ to: "/login" });
+        return;
+      }
 
-        const orgRows = await sql`
-          INSERT INTO public.organizations (name, slug, plan)
-          VALUES (${company}, ${slug}, 'FREE')
-          ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
-          RETURNING id, name, plan;
-        `;
-
-        if (orgRows.length > 0) {
-          await sql`
-            INSERT INTO public.organization_members (org_id, user_id, role)
-            VALUES (${orgRows[0].id}, ${authData.user.id}, ${signupRole})
-            ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role;
-          `;
-
-          setOrganization({
-            id: orgRows[0].id,
-            name: orgRows[0].name,
-            plan: orgRows[0].plan as any,
-          });
-          setRole(signupRole);
-        }
-      } catch (dbErr: any) {
-        console.error("Error creating Neon organization records:", dbErr);
+      if (inviteDetails) {
+        toast.success(
+          language === "de"
+            ? `Willkommen bei ${inviteDetails.orgName}!`
+            : `Welcome to ${inviteDetails.orgName}!`,
+        );
+        navigate({ to: "/dashboard" });
+        return;
       }
 
       toast.success(
         language === "de"
           ? `Willkommen bei CapaSolve! Ihr Administratorkonto für ${company} ist jetzt aktiv.`
-          : `Welcome to CapaSolve! Your 30-day trial for ${company} is active.`,
+          : `Welcome to CapaSolve. The ${company} workspace is ready.`,
       );
       navigate({ to: "/dashboard" });
-    } catch (err: any) {
-      toast.error(err.message || "An error occurred during registration.");
+    } catch (err) {
+      toast.error(getErrorMessage(err) || "An error occurred during registration.");
     } finally {
       setLoading(false);
     }
@@ -197,7 +195,7 @@ function SignupPage() {
                 : "Join Factory Workspace"
               : language === "de"
                 ? "Kostenlos registrieren"
-                : "Start Your Free Trial"}
+                : "Create your workspace"}
           </CardTitle>
           <CardDescription className="text-xs text-slate-500">
             {inviteDetails
@@ -206,7 +204,7 @@ function SignupPage() {
                 : `You've been invited to join ${inviteDetails.orgName} as a ${inviteDetails.role}.`
               : language === "de"
                 ? "Erstellen Sie Ihr Konto, um die Produktionsplaner-SaaS zu starten."
-                : "Get 30 days of free scheduling trial for your manufacturing organization."}
+                : "CapaSolve is free while it is in beta. No payment details needed."}
           </CardDescription>
         </CardHeader>
 
@@ -215,7 +213,8 @@ function SignupPage() {
             <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl flex items-center gap-2.5 text-xs text-emerald-800 dark:text-emerald-200">
               <Factory className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>
-                Joining <strong>{inviteDetails.orgName}</strong> with role <strong>{inviteDetails.role}</strong>.
+                Joining <strong>{inviteDetails.orgName}</strong> with role{" "}
+                <strong>{inviteDetails.role}</strong>.
               </span>
             </div>
           )}
@@ -328,6 +327,25 @@ function SignupPage() {
               </div>
             </div>
 
+            <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-400 pt-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={agreed}
+                onChange={(e) => setAgreed(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer"
+              />
+              <span>
+                {language === "de" ? "Ich stimme den " : "I agree to the "}
+                <Link to="/terms" target="_blank" className="underline hover:text-foreground">
+                  {language === "de" ? "Nutzungsbedingungen" : "Terms of Service"}
+                </Link>
+                {language === "de" ? " zu und habe die " : " and have read the "}
+                <Link to="/privacy" target="_blank" className="underline hover:text-foreground">
+                  {language === "de" ? "Datenschutzerklärung" : "Privacy Policy"}
+                </Link>
+                {language === "de" ? " gelesen." : "."}
+              </span>
+            </label>
 
             {/* Submit Button */}
             <Button
@@ -341,7 +359,7 @@ function SignupPage() {
                   : "Creating Account..."
                 : language === "de"
                   ? "Registrierung abschließen"
-                  : "Create Account & Start Trial"}
+                  : "Create account"}
             </Button>
           </form>
 
@@ -360,11 +378,15 @@ function SignupPage() {
             type="button"
             className="w-full text-xs h-9 cursor-pointer gap-2 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
             onClick={async () => {
+              if (!agreed) {
+                toast.error(consentMessage);
+                return;
+              }
               try {
                 const { signInWithOAuthProvider } = await import("@/lib/auth-service");
                 await signInWithOAuthProvider("google", inviteToken || undefined);
-              } catch (err: any) {
-                toast.error(err.message || "Google authentication failed.");
+              } catch (err) {
+                toast.error(getErrorMessage(err) || "Google authentication failed.");
               }
             }}
           >

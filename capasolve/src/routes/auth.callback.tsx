@@ -1,17 +1,17 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { neonAuth } from "@/lib/neon-auth";
-import { neonDb } from "@/lib/neon";
-import { useAppStore } from "@/lib/store";
+import { acceptInvitationServerFn } from "@/lib/account.server";
 import { syncUserSession, signInWithOAuthProvider } from "@/lib/auth-service";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Loader2, AlertCircle, CheckCircle2, Factory } from "lucide-react";
+import { getErrorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/auth/callback")({
   head: () => ({
     meta: [
-      { title: "Authenticating — CapaSolve" },
+      { title: "Authenticating | CapaSolve" },
       { name: "description", content: "Completing authentication for CapaSolve." },
     ],
   }),
@@ -43,52 +43,44 @@ function AuthCallbackPage() {
           throw new Error(errorDescription || `Authentication error: ${error}`);
         }
 
-        // 1. Sync session with CapaSolve app state
-        let user = await syncUserSession(true);
+        // 1. Neon Auth returns from Google with a one-time verifier. Spending it on get-session
+        //    (through our /api/auth proxy, with the challenge cookie set at sign-in) creates the
+        //    first-party session cookie. Without this step there is no session.
+        const verifier =
+          searchParams.get("neon_auth_session_verifier") ||
+          hashParams.get("neon_auth_session_verifier");
+        let session = verifier ? await neonAuth.completeOAuthSignIn(verifier) : null;
+        if (verifier) {
+          // A spent verifier must not stay in the URL (a reload would try it again).
+          url.searchParams.delete("neon_auth_session_verifier");
+          window.history.replaceState(null, "", url.pathname + url.search);
+        }
+        if (!session) session = (await neonAuth.getSession(true)).data.session;
 
-        // 2. Direct Neon Auth session retrieval
-        if (!user) {
-          const { data } = await neonAuth.getSession(true);
-          if (data?.session) {
-            user = await syncUserSession(true);
+        const accessToken = session?.access_token;
+        if (!accessToken) {
+          throw new Error(
+            verifier
+              ? "Google sign-in could not be completed. The sign-in link may have expired; please try again."
+              : "Unable to verify an active user session. Please try signing in again.",
+          );
+        }
+
+        // 2. If an invitation is attached, accept it before the workspace is provisioned
+        const inviteToken = searchParams.get("invite") || hashParams.get("invite");
+        if (inviteToken) {
+          const accepted = await acceptInvitationServerFn({
+            data: { token: accessToken, invite: inviteToken },
+          });
+          if (!accepted.success) {
+            console.warn("Invitation not accepted:", accepted.error);
           }
         }
 
-        // 3. Resilient server-side verification: Reconcile active OAuth session from Neon Postgres
-        if (!user) {
-          try {
-            const { verifyOAuthCallbackServerFn } = await import("@/lib/auth.server");
-            const tokenParam = searchParams.get("token") || hashParams.get("token") || undefined;
-            const res = await verifyOAuthCallbackServerFn({ data: { token: tokenParam } });
-            if (res?.success && res?.session) {
-              localStorage.setItem("capasolve_neon_session", JSON.stringify(res.session));
-              user = await syncUserSession(true);
-            }
-          } catch (serverErr) {
-            console.warn("[AuthCallback] Server session reconciliation:", serverErr);
-          }
-        }
-
+        // 3. Load verified account + workspace from the server
+        const user = await syncUserSession(true);
         if (!user) {
           throw new Error("Unable to verify an active user session. Please try signing in again.");
-        }
-
-        // Check if an invitation was attached to this session
-        const inviteToken = searchParams.get("invite") || hashParams.get("invite");
-        if (inviteToken && user?.id) {
-          try {
-            const accepted = await neonDb.acceptInvitation(inviteToken, user.id);
-            if (accepted) {
-              useAppStore.getState().setOrganization({
-                id: accepted.orgId,
-                name: accepted.orgName,
-                plan: "FREE",
-              });
-              useAppStore.getState().setRole(accepted.role as any);
-            }
-          } catch (invErr) {
-            console.warn("Could not process invite on callback:", invErr);
-          }
         }
 
         if (isMounted) {
@@ -98,11 +90,11 @@ function AuthCallbackPage() {
             navigate({ to: "/dashboard" });
           }, 600);
         }
-      } catch (err: any) {
+      } catch (err) {
         console.error("Auth callback processing failed:", err);
         if (isMounted) {
           setStatus("error");
-          setErrorMessage(err.message || "Failed to complete authentication with Google.");
+          setErrorMessage(getErrorMessage(err) || "Failed to complete authentication with Google.");
         }
       }
     }

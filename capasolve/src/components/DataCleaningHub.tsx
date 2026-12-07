@@ -53,6 +53,7 @@ import {
   ValidationIssue,
   AISuggestion,
   ColumnMapping,
+  type CsvRow,
 } from "@/lib/dataCleaner";
 import { SAMPLE_DATASETS, EXPECTED_COLUMNS_SPEC, SampleDataset } from "@/lib/sampleCsvDatasets";
 import {
@@ -115,8 +116,8 @@ export function DataCleaningHub({
   const [mainPageTab, setMainPageTab] = useState<string>("workspace");
 
   // Active row arrays
-  const [rawRows, setRawRows] = useState<any[]>([]);
-  const [cleanedRows, setCleanedRows] = useState<any[]>([]);
+  const [rawRows, setRawRows] = useState<CsvRow[]>([]);
+  const [cleanedRows, setCleanedRows] = useState<CsvRow[]>([]);
   const [cleaningLogs, setCleaningLogs] = useState<
     Array<{ rowIdx: number; column: string; action: string; previous: string; current: string }>
   >([]);
@@ -154,7 +155,7 @@ export function DataCleaningHub({
     setDelimiterInfo(format);
 
     // Extract headers first to perform mapping detection
-    const parsedTemp = Papa.parse<any>(text.trim(), {
+    const parsedTemp = Papa.parse<CsvRow>(text.trim(), {
       header: true,
       skipEmptyLines: true,
       delimiter: format.delimiter,
@@ -216,7 +217,7 @@ export function DataCleaningHub({
       setDelimiterInfo(format);
 
       // Extract headers first to perform mapping detection
-      const parsedTemp = Papa.parse<any>(text.trim(), {
+      const parsedTemp = Papa.parse<CsvRow>(text.trim(), {
         header: true,
         skipEmptyLines: true,
         delimiter: format.delimiter,
@@ -259,7 +260,7 @@ export function DataCleaningHub({
         `[SYSTEM] Scanned ${scan.totalRows} rows. Health score calculated: ${scan.healthScore}/100.`,
       ]);
 
-      toast.success("CSV uploaded and analyzed successfully!");
+      toast.success("CSV uploaded and checked.");
     };
     reader.readAsText(file);
   };
@@ -370,7 +371,7 @@ export function DataCleaningHub({
     setAiSuggestions((prev) => prev.filter((s) => s.id !== sugg.id));
     setAiTerminalLogs((prev) => [
       ...prev,
-      `[AI ENGINE] Accepted suggestion on row ${sugg.rowIdx + 1}: changed ${sugg.column} from "${sugg.originalValue}" to "${sugg.suggestedValue}".`,
+      `[RULE] Accepted suggestion on row ${sugg.rowIdx + 1}: changed ${sugg.column} from "${sugg.originalValue}" to "${sugg.suggestedValue}".`,
     ]);
 
     // Rescan issues
@@ -378,7 +379,7 @@ export function DataCleaningHub({
     const rescan = validateCSVData(cleanedText, delimiterInfo.delimiter, columnMapping);
     setValidationIssues(rescan.issues);
     setHealthScore(rescan.healthScore);
-    toast.success("AI suggestion applied!");
+    toast.success("Suggestion applied.");
   };
 
   const ignoreAiSuggestion = (suggId: string) => {
@@ -396,16 +397,16 @@ export function DataCleaningHub({
     setAiIsThinking(true);
     setAiTerminalLogs((prev) => [
       ...prev,
-      `[AI CONSULT] Interpreting instruction prompt: "${customAiPrompt}"...`,
+      `[COMMAND] Interpreting instruction prompt: "${customAiPrompt}"...`,
     ]);
 
-    setTimeout(() => {
+    {
       const result = runCustomPromptCleaning(cleanedRows, customAiPrompt, columnMapping);
       setCleanedRows(result.cleanedRows);
       setAiTerminalLogs((prev) => [
         ...prev,
         ...result.aiLogs,
-        `[AI CONSULT] Cleaning execution complete.`,
+        `[COMMAND] Cleaning execution complete.`,
       ]);
       setCustomAiPrompt("");
       setAiIsThinking(false);
@@ -415,8 +416,8 @@ export function DataCleaningHub({
       const rescan = validateCSVData(cleanedText, delimiterInfo.delimiter, columnMapping);
       setValidationIssues(rescan.issues);
       setHealthScore(rescan.healthScore);
-      toast.success("AI prompt instructions executed!");
-    }, 1000);
+      toast.success("Instructions applied.");
+    }
   };
 
   const handleImportToScheduler = () => {
@@ -426,6 +427,13 @@ export function DataCleaningHub({
     }
     if (cleanedRows.length === 0) {
       toast.error("No cleaned data to import. Please upload a CSV first.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Importing replaces all current orders, steps and machines with this file. Continue?",
+      )
+    ) {
       return;
     }
 
@@ -518,6 +526,13 @@ export function DataCleaningHub({
       toast.error("Access Denied: Only Developers or Admins can reset standard factory datasets.");
       return;
     }
+    if (
+      !window.confirm(
+        "Reset to the sample dataset? Current orders, steps and machines are replaced.",
+      )
+    ) {
+      return;
+    }
 
     try {
       // Revert standard machine layouts
@@ -576,7 +591,7 @@ export function DataCleaningHub({
   const dailyTimelineData = useMemo(() => {
     const map = new window.Map<string, { date: string; orders: number; volume: number }>();
     cleanedRows.forEach((row) => {
-      let rawDate = row[columnMapping.sopStartDate] || "";
+      const rawDate = row[columnMapping.sopStartDate] || "";
       let normDate = parseAndNormalizeDate(rawDate);
       if (!normDate) normDate = "Undefined";
 
@@ -641,8 +656,8 @@ export function DataCleaningHub({
             CSV Data Upload & Cleaning Hub
           </h1>
           <p className="text-sm text-muted-foreground max-w-2xl">
-            Analyze, align delimiters, map custom headers (Assembly / Production lines), heal
-            schedules with AI instructions, and preview analytics charts.
+            Check delimiters, map your column headers, fix common data problems with rule-based
+            commands, and preview the result before importing.
           </p>
         </div>
         <div className="flex gap-2.5">
@@ -1412,7 +1427,7 @@ export function DataCleaningHub({
                   {rawRows.length > 0 && aiSuggestions.length > 0 && (
                     <div className="space-y-2">
                       <span className="text-[11px] font-bold text-muted-foreground block">
-                        AI Smart Heuristic Suggestions:
+                        Suggested fixes (rule-based):
                       </span>
                       <div className="grid gap-2 sm:grid-cols-2 max-h-[170px] overflow-y-auto">
                         {aiSuggestions.map((sugg) => (
@@ -1468,7 +1483,7 @@ export function DataCleaningHub({
                       htmlFor="ai-instructions"
                       className="text-xs font-bold text-muted-foreground flex items-center justify-between"
                     >
-                      <span>Instruct AI Assistant to clean or edit dataset:</span>
+                      <span>Type a cleanup command (matched by keywords, not AI):</span>
                       <span className="text-[9px] font-normal text-muted-foreground/80 italic">
                         Natural Language Engine
                       </span>
@@ -1535,7 +1550,7 @@ export function DataCleaningHub({
                   <div className="rounded-lg bg-slate-50 dark:bg-zinc-950 border border-border text-slate-700 dark:text-zinc-350 p-3 font-mono text-[10px] space-y-1 relative shadow-inner">
                     <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-800/80 pb-1.5 mb-1.5 text-slate-500 font-bold text-[8px] uppercase tracking-wider">
                       <span className="flex items-center gap-1">
-                        <Terminal className="h-3 w-3" /> AI Reasoning Console
+                        <Terminal className="h-3 w-3" /> Cleanup log
                       </span>
                       <span className="text-emerald-600 dark:text-emerald-450 font-bold">
                         online
@@ -1550,13 +1565,13 @@ export function DataCleaningHub({
                           {log.startsWith("[CLEANER]") && (
                             <span className="text-amber-600 dark:text-amber-400">{log}</span>
                           )}
-                          {(log.startsWith("[AI CO-PILOT]") || log.startsWith("[AI ENGINE]")) && (
+                          {(log.startsWith("[SUGGEST]") || log.startsWith("[RULE]")) && (
                             <span className="text-indigo-600 dark:text-indigo-400">{log}</span>
                           )}
-                          {log.startsWith("[AI CONSULT]") && (
+                          {log.startsWith("[COMMAND]") && (
                             <span className="text-pink-600 dark:text-pink-400">{log}</span>
                           )}
-                          {log.startsWith("[AI HEAL]") && (
+                          {log.startsWith("[FIX]") && (
                             <span className="text-emerald-600 dark:text-emerald-400">{log}</span>
                           )}
                           {!log.startsWith("[") && (

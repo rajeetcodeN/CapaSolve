@@ -1,106 +1,105 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { sql } from "./neon";
 import { uploadAsset, getAsset } from "./storage";
+import { fetchScheduleFromNeonDB, syncScheduleToNeonDB } from "./db-service";
+import { AuthError, requireOrgContext, toClientError } from "./session.server";
 
 /**
- * Server functions for saving and loading schedule state with Neon S3 Object Storage and Neon Lakebase Postgres.
+ * Server functions for saving and loading schedule state (Neon Postgres + S3 backup).
+ * The organization is always taken from the verified session, never from client input.
  */
 
+// Vercel rejects request bodies above about 4.5 MB, so larger payloads would fail anyway.
+const MAX_STATE_BYTES = 4 * 1024 * 1024;
+
 export const saveStateToCloud = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ orgId: z.string(), stateJson: z.string(), token: z.string() }))
-  .handler(async ({ data: { orgId, stateJson, token } }) => {
+  .validator(
+    z.object({
+      token: z.string().min(16).max(512),
+      stateJson: z.string().max(MAX_STATE_BYTES),
+      // Version from the last load or save; null when this browser has never synced.
+      expectedVersion: z.string().max(40).nullable(),
+      force: z.boolean().default(false),
+    }),
+  )
+  .handler(async ({ data: { token, stateJson, expectedVersion, force } }) => {
     try {
-      // 1. Verify organization membership and role permissions (Requires ADMIN or DEVELOPER to save)
-      // Query Neon Lakebase Postgres
-      const members = await sql`
-        SELECT role FROM public.organization_members
-        WHERE org_id = ${orgId}
-        LIMIT 1;
-      `;
+      const ctx = await requireOrgContext(token, ["ADMIN", "DEVELOPER"]);
 
-      if (members.length === 0) {
-        // Fallback: Check if org exists in Neon
-        const orgs = await sql`SELECT id FROM public.organizations WHERE id = ${orgId} LIMIT 1;`;
-        if (orgs.length === 0) {
-          return {
-            success: false,
-            error: "Access Denied: Organization not found in Neon database.",
-          };
-        }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(stateJson);
+      } catch {
+        return { success: false as const, error: "State payload is not valid JSON." };
       }
 
-      // 2. Upload state to Neon S3 Object Storage (bucket: assets)
-      const storageKey = `${orgId}/scheduler-state.json`;
-      await uploadAsset(storageKey, stateJson, "application/json");
+      const dbRes = await syncScheduleToNeonDB(
+        ctx.orgId,
+        "Primary Production Plan",
+        parsed as Parameters<typeof syncScheduleToNeonDB>[2],
+        ctx.userId,
+        { expectedVersion, force },
+      );
 
-      // 3. Also persist schedule state into Neon Lakebase Postgres schedule_data
-      const schedules = await sql`
-        SELECT id FROM public.schedules WHERE org_id = ${orgId} LIMIT 1;
-      `;
-      let scheduleId = schedules[0]?.id;
-      if (!scheduleId) {
-        const inserted = await sql`
-          INSERT INTO public.schedules (org_id, name)
-          VALUES (${orgId}, 'Primary Production Plan')
-          RETURNING id;
-        `;
-        scheduleId = inserted[0]?.id;
+      if (dbRes.conflict) {
+        return {
+          success: false as const,
+          conflict: true as const,
+          error: "Someone else saved this plan after you loaded it.",
+        };
+      }
+      if (!dbRes.success) {
+        return { success: false as const, error: "Could not save schedule to the database." };
       }
 
-      await sql`
-        INSERT INTO public.schedule_data (schedule_id, data, updated_at)
-        VALUES (${scheduleId}, ${stateJson}::jsonb, timezone('utc'::text, now()))
-        ON CONFLICT (schedule_id) DO UPDATE
-        SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at;
-      `;
+      // Best-effort object-storage backup
+      try {
+        await uploadAsset(`${ctx.orgId}/scheduler-state.json`, stateJson, "application/json");
+      } catch (s3Err) {
+        console.warn("[sync] S3 backup failed:", s3Err);
+      }
 
-      return { success: true };
-    } catch (error: any) {
-      console.error("Failed to save state to Neon Object Storage:", error);
-      return { success: false, error: error.message || "Unknown server error" };
+      return { success: true as const, version: dbRes.version ?? null };
+    } catch (err) {
+      return {
+        success: false as const,
+        error: toClientError(err, "Could not save schedule."),
+        unauthorized: err instanceof AuthError,
+      };
     }
   });
 
 export const loadStateFromCloud = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ orgId: z.string(), token: z.string() }))
-  .handler(async ({ data: { orgId } }) => {
+  .validator(z.object({ token: z.string().min(16).max(512) }))
+  .handler(async ({ data: { token } }) => {
     try {
-      const storageKey = `${orgId}/scheduler-state.json`;
+      const ctx = await requireOrgContext(token);
 
-      // 1. Try reading from Neon S3 Object Storage
+      const dbRes = await fetchScheduleFromNeonDB(ctx.orgId);
+      if ("error" in dbRes && dbRes.error) {
+        return { success: false as const, error: "Could not load schedule." };
+      }
+      if (dbRes.success && dbRes.data) {
+        return {
+          success: true as const,
+          data: JSON.stringify(dbRes.data),
+          version: dbRes.version ?? null,
+        };
+      }
+
       try {
-        const fileContent = await getAsset(storageKey);
-        if (fileContent) {
-          return { success: true, data: fileContent };
-        }
-      } catch (s3Err) {
-        // Fall back to Postgres schedule_data
+        const fileContent = await getAsset(`${ctx.orgId}/scheduler-state.json`);
+        if (fileContent) return { success: true as const, data: fileContent, version: null };
+      } catch {
+        // no backup available
       }
 
-      // 2. Fall back to Neon Lakebase Postgres schedule_data
-      const rows = await sql`
-        SELECT sd.data
-        FROM public.schedules s
-        JOIN public.schedule_data sd ON s.id = sd.schedule_id
-        WHERE s.org_id = ${orgId}
-        ORDER BY s.updated_at DESC
-        LIMIT 1;
-      `;
-
-      if (rows.length > 0) {
-        const dataStr =
-          typeof rows[0].data === "string" ? rows[0].data : JSON.stringify(rows[0].data);
-        return { success: true, data: dataStr };
-      }
-
-      return { success: true, data: null };
-    } catch (error: any) {
-      console.error("Failed to load state from Neon:", error);
-      return { success: false, error: error.message || "Unknown server error" };
+      return { success: true as const, data: null, version: null };
+    } catch (err) {
+      return {
+        success: false as const,
+        error: toClientError(err, "Could not load schedule."),
+        unauthorized: err instanceof AuthError,
+      };
     }
   });
-
-// Compatibility aliases
-export const saveStateToSupabase = saveStateToCloud;
-export const loadStateFromSupabase = loadStateFromCloud;

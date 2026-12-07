@@ -6,31 +6,18 @@ import {
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 
-const isBrowser = typeof window !== "undefined";
+// SERVER-ONLY: object-storage credentials are read from server env vars and never from VITE_*.
+const env = typeof window === "undefined" ? process.env : ({} as NodeJS.ProcessEnv);
 
-const endpoint = isBrowser
-  ? import.meta.env.VITE_AWS_ENDPOINT_URL_S3
-  : process.env.AWS_ENDPOINT_URL_S3 || import.meta.env.VITE_AWS_ENDPOINT_URL_S3;
+const endpoint = env.AWS_ENDPOINT_URL_S3;
+const region = env.AWS_REGION || "us-east-2";
+const accessKeyId = env.AWS_ACCESS_KEY_ID;
+const secretAccessKey = env.AWS_SECRET_ACCESS_KEY;
 
-const region = isBrowser
-  ? import.meta.env.VITE_AWS_REGION || "us-east-2"
-  : process.env.AWS_REGION || import.meta.env.VITE_AWS_REGION || "us-east-2";
-
-const accessKeyId = isBrowser
-  ? import.meta.env.VITE_AWS_ACCESS_KEY_ID
-  : process.env.AWS_ACCESS_KEY_ID || import.meta.env.VITE_AWS_ACCESS_KEY_ID;
-
-const secretAccessKey = isBrowser
-  ? import.meta.env.VITE_AWS_SECRET_ACCESS_KEY
-  : process.env.AWS_SECRET_ACCESS_KEY || import.meta.env.VITE_AWS_SECRET_ACCESS_KEY;
-
-export const BUCKET_NAME =
-  (isBrowser
-    ? import.meta.env.VITE_NEON_BUCKET_NAME
-    : process.env.NEON_BUCKET_NAME || import.meta.env.VITE_NEON_BUCKET_NAME) || "assets";
+export const BUCKET_NAME = env.NEON_BUCKET_NAME || "assets";
 
 export const s3Client = new S3Client({
-  endpoint: endpoint || "https://br-solitary-bonus-b4ttls3s.storage.c-6.us-east-2.aws.neon.tech",
+  endpoint,
   region,
   credentials:
     accessKeyId && secretAccessKey

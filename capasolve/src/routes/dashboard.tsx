@@ -53,7 +53,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { parseSOPDate } from "@/lib/scheduler";
 import { DataCleaningHub } from "@/components/DataCleaningHub";
 import { SAMPLE_DATASETS } from "@/lib/sampleCsvDatasets";
 import { ExampleDatasetsModal } from "@/components/modals/ExampleDatasetsModal";
@@ -61,12 +60,12 @@ import { QuickOverviewPopover } from "@/components/QuickOverviewPopover";
 import { HoldReasonModal } from "@/components/modals/HoldReasonModal";
 import { LogScrapModal } from "@/components/modals/LogScrapModal";
 import { JobTravelerSheet } from "@/components/JobTravelerSheet";
-import { HoldReason, ScrapReason, Order } from "@/lib/types";
+import { HoldReason, ScrapReason, Order, OrderProcess } from "@/lib/types";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
-      { title: "Dashboard — CapaSolve" },
+      { title: "Dashboard | CapaSolve" },
       { name: "description", content: "Manufacturing scheduling overview." },
     ],
   }),
@@ -108,14 +107,18 @@ function Dashboard() {
 
   // Modals for Reason Telemetry & Job Traveler
   const [holdModalOpen, setHoldModalOpen] = useState(false);
-  const [selectedProcessForHold, setSelectedProcessForHold] = useState<any>(null);
+  const [selectedProcessForHold, setSelectedProcessForHold] = useState<
+    (typeof enrichedProcesses)[number] | null
+  >(null);
 
   const [scrapModalOpen, setScrapModalOpen] = useState(false);
-  const [selectedProcessForScrap, setSelectedProcessForScrap] = useState<any>(null);
+  const [selectedProcessForScrap, setSelectedProcessForScrap] = useState<
+    (typeof enrichedProcesses)[number] | null
+  >(null);
 
   const [travelerModalOpen, setTravelerModalOpen] = useState(false);
   const [selectedOrderForTraveler, setSelectedOrderForTraveler] = useState<Order | null>(null);
-  const [travelerProcesses, setTravelerProcesses] = useState<any[]>([]);
+  const [travelerProcesses, setTravelerProcesses] = useState<OrderProcess[]>([]);
 
   // Shop Floor Execution & Dispatch State
   const [selectedExecutionFilter, setSelectedExecutionFilter] = useState<
@@ -192,46 +195,38 @@ function Dashboard() {
     });
   }, [enrichedProcesses, selectedExecutionFilter, selectedDispatchMachine, dispatchSearch]);
 
-  // Executive Metric 1: Projected On-Time Delivery (OTD %)
+  // Projected on-time delivery. Only orders that have a customer due date and at least one
+  // scheduled step are counted; nothing is assumed for the others.
   const otdMetrics = useMemo(() => {
-    if (orders.length === 0) return { otdPct: 100, onTimeCount: 0, lateCount: 0, total: 0 };
-
     let onTimeCount = 0;
     let lateCount = 0;
+    let noDueDate = 0;
 
     orders.forEach((o) => {
-      const orderProcs = processes.filter((p) => p.orderId === o.id || p.orderId === o.orderId);
-      const scheduledProcs = orderProcs.filter((p) => p.status === "SCHEDULED" && p.scheduledEnd);
-
-      if (scheduledProcs.length === 0) {
-        onTimeCount++;
+      if (!o.customerDueDate) {
+        noDueDate++;
         return;
       }
-
+      const dueTime = new Date(o.customerDueDate).getTime();
+      if (isNaN(dueTime)) {
+        noDueDate++;
+        return;
+      }
       let maxEnd = 0;
-      scheduledProcs.forEach((p) => {
-        const t = new Date(p.scheduledEnd!).getTime();
-        if (t > maxEnd) maxEnd = t;
-      });
-
-      let dueTime: number;
-      if (o.customerDueDate) {
-        dueTime = new Date(o.customerDueDate).getTime();
-      } else {
-        const sopD = parseSOPDate(o.sopStartDate, o.sopStartTime || "00:00:00");
-        dueTime = sopD.getTime() + 5 * 24 * 3600 * 1000;
+      for (const p of processes) {
+        if ((p.orderId === o.id || p.orderId === o.orderId) && p.scheduledEnd) {
+          maxEnd = Math.max(maxEnd, new Date(p.scheduledEnd).getTime());
+        }
       }
-
-      if (!isNaN(dueTime) && maxEnd > dueTime) {
-        lateCount++;
-      } else {
-        onTimeCount++;
-      }
+      if (maxEnd === 0) return;
+      if (maxEnd > dueTime) lateCount++;
+      else onTimeCount++;
     });
 
     const total = onTimeCount + lateCount;
-    const otdPct = total > 0 ? parseFloat(((onTimeCount / total) * 100).toFixed(1)) : 100;
-    return { otdPct, onTimeCount, lateCount, total };
+    const otdPct: number | null =
+      total > 0 ? parseFloat(((onTimeCount / total) * 100).toFixed(1)) : null;
+    return { otdPct, onTimeCount, lateCount, total, noDueDate };
   }, [orders, processes]);
 
   // Executive Metric 2: Critical Plant Bottleneck Indicator
@@ -286,7 +281,7 @@ function Dashboard() {
       hasBottleneck: maxUtilPct > 95,
       criticalMachine: criticalMachineObj,
       maxUtilPct,
-      delayedOrdersCount: Math.max(delayedCount, maxUtilPct > 100 ? 3 : 0),
+      delayedOrdersCount: delayedCount,
     };
   }, [machines, slots, warnings]);
 
@@ -302,10 +297,10 @@ function Dashboard() {
   // Row-level execution actions
   const handleStartStep = (stepId: string) => {
     updateStepExecutionStatus(stepId, "IN_PROGRESS");
-    toast.success("Dispatched operation: running on shop floor!");
+    toast.success("Operation started.");
   };
 
-  const handleInitiateHold = (proc: any) => {
+  const handleInitiateHold = (proc: (typeof enrichedProcesses)[number]) => {
     setSelectedProcessForHold(proc);
     setHoldModalOpen(true);
   };
@@ -323,7 +318,7 @@ function Dashboard() {
     toast.info(`Operation paused: placed on HOLD (${reason}).`);
   };
 
-  const handleInitiateScrap = (proc: any) => {
+  const handleInitiateScrap = (proc: (typeof enrichedProcesses)[number]) => {
     setSelectedProcessForScrap(proc);
     setScrapModalOpen(true);
   };
@@ -347,7 +342,7 @@ function Dashboard() {
 
   const handleCompleteStep = (stepId: string, targetQty: number) => {
     updateStepExecutionStatus(stepId, "COMPLETED", targetQty);
-    toast.success("Operation marked COMPLETED!");
+    toast.success("Operation marked done.");
   };
 
   const handleResetStep = (stepId: string) => {
@@ -472,7 +467,7 @@ function Dashboard() {
     try {
       await loadDefaultCSV();
       runScheduler();
-      toast.success("Default factory seed dataset loaded successfully!");
+      toast.success("Sample factory data loaded.");
     } catch (e) {
       toast.error("Failed to load default seed data.");
     } finally {
@@ -492,7 +487,7 @@ function Dashboard() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success("Downloaded blank production CSV template!");
+    toast.success("CSV template downloaded.");
   };
 
   const handleLoadSample = (sampleContent: string, sampleName: string) => {
@@ -587,8 +582,6 @@ function Dashboard() {
               : "border-border/80 hover:border-primary/50 hover:bg-card/80"
           }`}
         >
-          <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl group-hover:bg-primary/10 transition-colors" />
-
           <div
             className={`p-4 rounded-full mb-4 transition-all duration-300 ${
               isDragOver
@@ -867,10 +860,6 @@ function Dashboard() {
               </div>
               {t("dashboard.title")}
             </h1>
-            <Badge className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/80 text-[11px] gap-1.5 font-mono shadow-2xs">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-              AI Engine Connected
-            </Badge>
             <QuickOverviewPopover />
           </div>
           <p className="text-muted-foreground text-xs mt-0.5">{t("dashboard.subtitle")}</p>
@@ -952,17 +941,19 @@ function Dashboard() {
                     Factory Velocity & Projected OTD
                   </div>
                   <div className="text-xl font-bold font-mono text-slate-900 dark:text-white flex items-center gap-2">
-                    <span>{otdMetrics.otdPct}%</span>
-                    <Badge
-                      className={cn(
-                        "text-[10px] font-mono",
-                        otdMetrics.otdPct >= 90
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
-                          : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300",
-                      )}
-                    >
-                      {otdMetrics.otdPct >= 90 ? "On Schedule" : "Attention Required"}
-                    </Badge>
+                    <span>{otdMetrics.otdPct === null ? "–" : `${otdMetrics.otdPct}%`}</span>
+                    {otdMetrics.otdPct !== null && (
+                      <Badge
+                        className={cn(
+                          "text-[10px] font-mono",
+                          otdMetrics.otdPct >= 90
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300",
+                        )}
+                      >
+                        {otdMetrics.otdPct >= 90 ? "On Schedule" : "Attention Required"}
+                      </Badge>
+                    )}
                   </div>
                 </div>
               </div>
@@ -971,6 +962,9 @@ function Dashboard() {
                   {otdMetrics.onTimeCount}
                 </span>{" "}
                 / {otdMetrics.total} Orders On-Time
+                {otdMetrics.noDueDate > 0 && (
+                  <div className="text-[10px]">{otdMetrics.noDueDate} without a due date</div>
+                )}
               </div>
             </div>
             {/* Progress bar */}
@@ -978,9 +972,9 @@ function Dashboard() {
               <div
                 className={cn(
                   "h-full rounded-full transition-all duration-500",
-                  otdMetrics.otdPct >= 90 ? "bg-emerald-500" : "bg-amber-500",
+                  (otdMetrics.otdPct ?? 0) >= 90 ? "bg-emerald-500" : "bg-amber-500",
                 )}
-                style={{ width: `${otdMetrics.otdPct}%` }}
+                style={{ width: `${otdMetrics.otdPct ?? 0}%` }}
               />
             </div>
           </Card>
@@ -1033,7 +1027,7 @@ function Dashboard() {
             </div>
             <p className="mt-3 text-xs text-muted-foreground line-clamp-1">
               {bottleneckMetrics.hasBottleneck
-                ? `Workstation is at ${bottleneckMetrics.maxUtilPct}% capacity — ${bottleneckMetrics.delayedOrdersCount} scheduling conflicts or overtime risks detected.`
+                ? `Workstation is at ${bottleneckMetrics.maxUtilPct}% capacity, with ${bottleneckMetrics.delayedOrdersCount} scheduling conflicts or overtime risks detected.`
                 : `All lines operating within safe capacity limits (Peak utilization: ${bottleneckMetrics.maxUtilPct}%).`}
             </p>
           </Card>
@@ -1078,7 +1072,15 @@ function Dashboard() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => simulateShopFloorProgress()}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Simulate Progress overwrites the execution status of every step with random demo values. Continue?",
+                      )
+                    ) {
+                      simulateShopFloorProgress();
+                    }
+                  }}
                   className="cursor-pointer text-xs h-8 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800/60 font-medium"
                   title="Simulate shop floor production progress across machines"
                 >
@@ -1096,7 +1098,15 @@ function Dashboard() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => resetAllExecutionStatuses()}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Reset the status of every step? Completed quantities, scrap counts and operator notes are cleared.",
+                      )
+                    ) {
+                      resetAllExecutionStatuses();
+                    }
+                  }}
                   className="cursor-pointer text-xs h-8 text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 px-2.5"
                   title="Reset all operation statuses"
                 >
@@ -1375,13 +1385,14 @@ function Dashboard() {
                                 className="text-[11px] text-muted-foreground truncate max-w-[160px]"
                                 title={proc.parentOrder?.material || "Standard Item"}
                               >
-                                {proc.parentOrder?.material || "Standard Item"}
+                                {proc.parentOrder?.material || "–"}
                               </span>
                               {(() => {
                                 const readinessInfo = checkMaterialReadiness(
                                   proc.parentOrder?.material || "",
-                                  proc.orderQty || 100,
+                                  proc.orderQty || 0,
                                 );
+                                if (readinessInfo.readiness === "UNTRACKED") return null;
                                 return (
                                   <div className="flex items-center gap-1 mt-0.5">
                                     {readinessInfo.readiness === "READY" ? (

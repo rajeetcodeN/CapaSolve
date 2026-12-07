@@ -37,6 +37,8 @@ import { Route as StatusRouteImport } from './routes/status'
 import { Route as SupportRouteImport } from './routes/support'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
+import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -178,6 +180,16 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
   path: '/auth/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => DocumentationRoute,
+} as any)
+const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
+  id: '/$slug',
+  path: '/$slug',
+  getParentRoute: () => DocumentationRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -187,7 +199,7 @@ export interface FileRoutesByFullPath {
   '/capacity': typeof CapacityRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
-  '/documentation': typeof DocumentationRoute
+  '/documentation': typeof DocumentationRouteWithChildren
   '/forgot-password': typeof ForgotPasswordRoute
   '/gantt': typeof GanttRoute
   '/kiosk': typeof KioskRoute
@@ -208,6 +220,8 @@ export interface FileRoutesByFullPath {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
+  '/documentation/': typeof DocumentationIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -217,7 +231,6 @@ export interface FileRoutesByTo {
   '/capacity': typeof CapacityRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
-  '/documentation': typeof DocumentationRoute
   '/forgot-password': typeof ForgotPasswordRoute
   '/gantt': typeof GanttRoute
   '/kiosk': typeof KioskRoute
@@ -238,6 +251,8 @@ export interface FileRoutesByTo {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
+  '/documentation': typeof DocumentationIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -248,7 +263,7 @@ export interface FileRoutesById {
   '/capacity': typeof CapacityRoute
   '/contact': typeof ContactRoute
   '/dashboard': typeof DashboardRoute
-  '/documentation': typeof DocumentationRoute
+  '/documentation': typeof DocumentationRouteWithChildren
   '/forgot-password': typeof ForgotPasswordRoute
   '/gantt': typeof GanttRoute
   '/kiosk': typeof KioskRoute
@@ -269,6 +284,8 @@ export interface FileRoutesById {
   '/support': typeof SupportRoute
   '/terms': typeof TermsRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/documentation/$slug': typeof DocumentationSlugRoute
+  '/documentation/': typeof DocumentationIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -301,6 +318,8 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/auth/callback'
+    | '/documentation/$slug'
+    | '/documentation/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -310,7 +329,6 @@ export interface FileRouteTypes {
     | '/capacity'
     | '/contact'
     | '/dashboard'
-    | '/documentation'
     | '/forgot-password'
     | '/gantt'
     | '/kiosk'
@@ -331,6 +349,8 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/auth/callback'
+    | '/documentation/$slug'
+    | '/documentation'
   id:
     | '__root__'
     | '/'
@@ -361,6 +381,8 @@ export interface FileRouteTypes {
     | '/support'
     | '/terms'
     | '/auth/callback'
+    | '/documentation/$slug'
+    | '/documentation/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -371,7 +393,7 @@ export interface RootRouteChildren {
   CapacityRoute: typeof CapacityRoute
   ContactRoute: typeof ContactRoute
   DashboardRoute: typeof DashboardRoute
-  DocumentationRoute: typeof DocumentationRoute
+  DocumentationRoute: typeof DocumentationRouteWithChildren
   ForgotPasswordRoute: typeof ForgotPasswordRoute
   GanttRoute: typeof GanttRoute
   KioskRoute: typeof KioskRoute
@@ -592,8 +614,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/documentation/': {
+      id: '/documentation/'
+      path: '/'
+      fullPath: '/documentation/'
+      preLoaderRoute: typeof DocumentationIndexRouteImport
+      parentRoute: typeof DocumentationRoute
+    }
+    '/documentation/$slug': {
+      id: '/documentation/$slug'
+      path: '/$slug'
+      fullPath: '/documentation/$slug'
+      preLoaderRoute: typeof DocumentationSlugRouteImport
+      parentRoute: typeof DocumentationRoute
+    }
   }
 }
+
+interface DocumentationRouteChildren {
+  DocumentationSlugRoute: typeof DocumentationSlugRoute
+  DocumentationIndexRoute: typeof DocumentationIndexRoute
+}
+
+const DocumentationRouteChildren: DocumentationRouteChildren = {
+  DocumentationSlugRoute: DocumentationSlugRoute,
+  DocumentationIndexRoute: DocumentationIndexRoute,
+}
+
+const DocumentationRouteWithChildren = DocumentationRoute._addFileChildren(
+  DocumentationRouteChildren,
+)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -603,7 +653,7 @@ const rootRouteChildren: RootRouteChildren = {
   CapacityRoute: CapacityRoute,
   ContactRoute: ContactRoute,
   DashboardRoute: DashboardRoute,
-  DocumentationRoute: DocumentationRoute,
+  DocumentationRoute: DocumentationRouteWithChildren,
   ForgotPasswordRoute: ForgotPasswordRoute,
   GanttRoute: GanttRoute,
   KioskRoute: KioskRoute,

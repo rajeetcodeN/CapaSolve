@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useAppStore } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -64,8 +64,13 @@ import { simulateScenario } from "@/lib/scheduler";
 import { DatePickerField } from "@/components/ui/date-picker";
 import { QuickOverviewPopover } from "@/components/QuickOverviewPopover";
 import { InfoTooltip } from "@/components/InfoTooltip";
+import { getErrorMessage } from "@/lib/utils";
 
+// Not shown in production until scenarios use real baselines and can be committed.
 export const Route = createFileRoute("/sandbox")({
+  beforeLoad: () => {
+    if (!import.meta.env.DEV) throw redirect({ to: "/dashboard" });
+  },
   component: SandboxPage,
 });
 
@@ -119,7 +124,7 @@ function SandboxPage() {
       name: "Master Live Schedule (Baseline)",
       description: "Active production master plan computed directly from live factory dispatch.",
       createdAt: "Active Live Plan",
-      config: { type: "custom" as any },
+      config: { type: "custom" },
       makespanDays,
       totalSetupHours,
       utilizationPct,
@@ -253,9 +258,9 @@ function SandboxPage() {
       } else {
         setAiResultContextName("Master Live Dispatch Baseline");
       }
-      toast.success("AI Schedule Solver Complete!");
-    } catch (err: any) {
-      toast.error("AI Analysis failed: " + err.message);
+      toast.success("Scenario solved.");
+    } catch (err) {
+      toast.error("AI Analysis failed: " + getErrorMessage(err));
     } finally {
       setIsAiAnalyzing(false);
     }
@@ -885,7 +890,7 @@ function SandboxPage() {
                         </Label>
                         <Select
                           value={resourceType}
-                          onValueChange={(val: any) => setResourceType(val)}
+                          onValueChange={(val) => setResourceType(val as typeof resourceType)}
                         >
                           <SelectTrigger className="w-full h-8.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-800 dark:text-slate-200 shadow-2xs">
                             <SelectValue placeholder="Select Resource Skill" />
@@ -949,7 +954,7 @@ function SandboxPage() {
                         </Label>
                         <Select
                           value={shiftOption}
-                          onValueChange={(val: any) => setShiftOption(val)}
+                          onValueChange={(val) => setShiftOption(val as typeof shiftOption)}
                         >
                           <SelectTrigger className="w-full h-8.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-800 dark:text-slate-200 shadow-2xs">
                             <SelectValue placeholder="Select Shift Case" />
@@ -991,12 +996,12 @@ function SandboxPage() {
                             {orders.length > 0 ? (
                               orders.map((o) => (
                                 <SelectItem key={o.id} value={o.orderId} className="text-xs">
-                                  Order #{o.orderId} — Material: {o.material} (Qty: {o.orderQty})
+                                  Order #{o.orderId} · Material {o.material} · Qty {o.orderQty}
                                 </SelectItem>
                               ))
                             ) : (
                               <SelectItem value="1019015" className="text-xs">
-                                Order #1019015 — Material 100-024-830.01-00
+                                Order #1019015 · Material 100-024-830.01-00
                               </SelectItem>
                             )}
                           </SelectContent>

@@ -5,7 +5,19 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useAppStore } from "@/lib/store";
 import { useTranslations } from "@/lib/translations";
-import { neonDb } from "@/lib/neon";
+import { getAccessToken } from "@/lib/neon-auth";
+import {
+  listTeamServerFn,
+  createInvitationServerFn,
+  revokeInvitationServerFn,
+  removeMemberServerFn,
+} from "@/lib/account.server";
+
+async function requireToken(): Promise<string> {
+  const token = await getAccessToken();
+  if (!token) throw new Error("Your session has expired. Please sign in again.");
+  return token;
+}
 import { toast } from "sonner";
 import {
   Users,
@@ -24,6 +36,7 @@ import {
   UserX,
   AlertCircle,
 } from "lucide-react";
+import { getErrorMessage } from "@/lib/utils";
 
 export function TeamManagement() {
   const { language } = useTranslations();
@@ -67,13 +80,11 @@ export function TeamManagement() {
     if (!orgId) return;
     setLoading(true);
     try {
-      const [membersData, invitesData] = await Promise.all([
-        neonDb.getOrganizationMembers(orgId),
-        neonDb.getOrganizationInvitations(orgId),
-      ]);
-      setMembers(membersData);
-      setInvitations(invitesData);
-    } catch (err: any) {
+      const res = await listTeamServerFn({ data: { token: await requireToken() } });
+      if (!res.success) throw new Error(res.error);
+      setMembers(res.members);
+      setInvitations(res.invitations);
+    } catch (err) {
       console.warn("Could not load team data:", err);
     } finally {
       setLoading(false);
@@ -97,8 +108,15 @@ export function TeamManagement() {
 
     setIsInviting(true);
     try {
-      const result = await neonDb.createInvitation(orgId, inviteEmail.trim().toLowerCase(), inviteRole);
-      setLatestInviteLink(result.inviteLink);
+      const result = await createInvitationServerFn({
+        data: {
+          token: await requireToken(),
+          email: inviteEmail.trim().toLowerCase(),
+          role: inviteRole,
+        },
+      });
+      if (!result.success) throw new Error(result.error);
+      setLatestInviteLink(`${window.location.origin}/signup?invite=${result.inviteToken}`);
       setInviteEmail("");
       toast.success(
         language === "de"
@@ -106,8 +124,8 @@ export function TeamManagement() {
           : `Invitation generated for ${inviteEmail}!`,
       );
       loadTeamData();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to create invitation.");
+    } catch (err) {
+      toast.error(getErrorMessage(err) || "Failed to create invitation.");
     } finally {
       setIsInviting(false);
     }
@@ -117,7 +135,11 @@ export function TeamManagement() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedToken(id);
-      toast.success(language === "de" ? "Link in die Zwischenablage kopiert!" : "Invite link copied to clipboard!");
+      toast.success(
+        language === "de"
+          ? "Link in die Zwischenablage kopiert!"
+          : "Invite link copied to clipboard!",
+      );
       setTimeout(() => setCopiedToken(null), 2500);
     } catch {
       toast.error("Could not copy to clipboard.");
@@ -126,14 +148,17 @@ export function TeamManagement() {
 
   const handleRevokeInvite = async (inviteId: string) => {
     try {
-      await neonDb.revokeInvitation(inviteId);
+      const res = await revokeInvitationServerFn({
+        data: { token: await requireToken(), invitationId: inviteId },
+      });
+      if (!res.success) throw new Error(res.error);
       toast.success(language === "de" ? "Einladung widerrufen." : "Invitation revoked.");
       setInvitations((prev) => prev.filter((i) => i.id !== inviteId));
       if (latestInviteLink?.includes(inviteId)) {
         setLatestInviteLink(null);
       }
-    } catch (err: any) {
-      toast.error("Failed to revoke invitation: " + err.message);
+    } catch (err) {
+      toast.error("Failed to revoke invitation: " + getErrorMessage(err));
     }
   };
 
@@ -150,11 +175,14 @@ export function TeamManagement() {
     if (!confirmed) return;
 
     try {
-      await neonDb.removeMember(orgId, memberUserId);
+      const res = await removeMemberServerFn({
+        data: { token: await requireToken(), memberUserId },
+      });
+      if (!res.success) throw new Error(res.error);
       toast.success(`Removed ${memberEmail} from organization.`);
       setMembers((prev) => prev.filter((m) => m.user_id !== memberUserId));
-    } catch (err: any) {
-      toast.error("Failed to remove member: " + err.message);
+    } catch (err) {
+      toast.error("Failed to remove member: " + getErrorMessage(err));
     }
   };
 
@@ -162,21 +190,30 @@ export function TeamManagement() {
     switch (r) {
       case "ADMIN":
         return (
-          <Badge variant="outline" className="bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border-rose-200 dark:border-rose-800 text-[10px] font-semibold">
+          <Badge
+            variant="outline"
+            className="bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400 border-rose-200 dark:border-rose-800 text-[10px] font-semibold"
+          >
             <ShieldAlert className="h-3 w-3 mr-1" />
             Admin
           </Badge>
         );
       case "DEVELOPER":
         return (
-          <Badge variant="outline" className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold">
+          <Badge
+            variant="outline"
+            className="bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold"
+          >
             <ShieldCheck className="h-3 w-3 mr-1" />
             Planner / Dev
           </Badge>
         );
       default:
         return (
-          <Badge variant="outline" className="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700 text-[10px] font-medium">
+          <Badge
+            variant="outline"
+            className="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200 dark:border-slate-700 text-[10px] font-medium"
+          >
             <Shield className="h-3 w-3 mr-1" />
             Operator / Guest
           </Badge>
@@ -218,7 +255,9 @@ export function TeamManagement() {
             disabled={loading}
             className="text-xs h-8.5 px-3 rounded-xl border-border hover:bg-accent gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 text-muted-foreground ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 text-muted-foreground ${loading ? "animate-spin" : ""}`}
+            />
             <span>{language === "de" ? "Aktualisieren" : "Sync Team"}</span>
           </Button>
         </div>
@@ -229,12 +268,17 @@ export function TeamManagement() {
         <div className="bg-muted/30 border border-border/60 rounded-xl p-4.5 space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
             <UserPlus className="h-4 w-4 text-primary" />
-            <span>{language === "de" ? "Neues Teammitglied einladen" : "Invite Colleague to Factory"}</span>
+            <span>
+              {language === "de" ? "Neues Teammitglied einladen" : "Invite Colleague to Factory"}
+            </span>
           </div>
 
           <form onSubmit={handleSendInvite} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-6 space-y-1">
-              <Label htmlFor="invite-email" className="text-[11px] font-medium text-muted-foreground">
+              <Label
+                htmlFor="invite-email"
+                className="text-[11px] font-medium text-muted-foreground"
+              >
                 Colleague Email
               </Label>
               <div className="relative">
@@ -252,13 +296,16 @@ export function TeamManagement() {
             </div>
 
             <div className="sm:col-span-4 space-y-1">
-              <Label htmlFor="invite-role" className="text-[11px] font-medium text-muted-foreground">
+              <Label
+                htmlFor="invite-role"
+                className="text-[11px] font-medium text-muted-foreground"
+              >
                 Assigned Role & Plant Permissions
               </Label>
               <select
                 id="invite-role"
                 value={inviteRole}
-                onChange={(e) => setInviteRole(e.target.value as any)}
+                onChange={(e) => setInviteRole(e.target.value as "ADMIN" | "DEVELOPER" | "GUEST")}
                 className="w-full bg-background border border-border rounded-xl px-3 py-1 text-xs h-9 outline-none focus:ring-1 focus:ring-primary cursor-pointer text-foreground font-medium"
               >
                 <option value="DEVELOPER">Planner / Dev (Build & Optimize Schedules)</option>
@@ -286,8 +333,12 @@ export function TeamManagement() {
               <div className="flex items-center gap-2 overflow-hidden text-xs">
                 <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <div className="truncate">
-                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">Invite Ready: </span>
-                  <span className="font-mono text-muted-foreground select-all">{latestInviteLink}</span>
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                    Invite Ready:{" "}
+                  </span>
+                  <span className="font-mono text-muted-foreground select-all">
+                    {latestInviteLink}
+                  </span>
                 </div>
               </div>
               <Button

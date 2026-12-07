@@ -157,7 +157,12 @@ class TelemetryService {
   private dispatchToRemoteMonitoring(payload: LogPayload, err?: Error) {
     try {
       // 1. If standard Sentry browser SDK is loaded on the page
-      const win = window as any;
+      const win = window as Window & {
+        Sentry?: {
+          captureException: (err: unknown, ctx?: unknown) => void;
+          captureMessage: (message: string, level?: string) => void;
+        };
+      };
       if (win.Sentry && typeof win.Sentry.captureException === "function") {
         if (err) {
           win.Sentry.captureException(err, { extra: payload.data });
@@ -168,7 +173,9 @@ class TelemetryService {
       }
 
       // 2. Fallback to enterprise telemetry webhook endpoint if configured
-      const monitoringEndpoint = import.meta.env.VITE_MONITORING_ENDPOINT;
+      // Defaults to the app's own intake endpoint, which forwards to server logs / Sentry.
+      const monitoringEndpoint =
+        import.meta.env.VITE_MONITORING_ENDPOINT || (this.isProduction ? "/api/client-errors" : "");
       if (monitoringEndpoint && typeof fetch !== "undefined") {
         const telemetryBody = JSON.stringify({
           ...payload,
@@ -179,7 +186,10 @@ class TelemetryService {
         });
 
         if (navigator.sendBeacon) {
-          navigator.sendBeacon(monitoringEndpoint, telemetryBody);
+          navigator.sendBeacon(
+            monitoringEndpoint,
+            new Blob([telemetryBody], { type: "application/json" }),
+          );
         } else {
           fetch(monitoringEndpoint, {
             method: "POST",

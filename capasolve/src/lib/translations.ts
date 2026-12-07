@@ -56,7 +56,7 @@ export const translations = {
     "common.clearAll": "Clear all",
     "common.uploadCSV": "Upload Custom CSV",
     "common.importing": "Importing...",
-    "common.allCompatible": "Schedule generated — all compatible processes scheduled successfully!",
+    "common.allCompatible": "Schedule generated. All compatible steps are scheduled.",
     "common.setupTime": "Setup Time",
     "common.processTime": "Process Time",
     "common.totalTime": "Total Time",
@@ -262,11 +262,13 @@ export const translations = {
   },
 };
 
+export type TranslationKey = keyof typeof translations.en;
+
 export function useTranslations() {
   const language = "en";
   const setLanguage = (lang?: string) => {};
 
-  const t = (key: keyof typeof translations.en, replacements?: Record<string, string | number>) => {
+  const t = (key: TranslationKey, replacements?: Record<string, string | number>) => {
     let text = translations.en[key] || key;
     if (replacements) {
       Object.entries(replacements).forEach(([k, v]) => {

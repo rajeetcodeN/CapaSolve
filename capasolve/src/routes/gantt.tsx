@@ -17,7 +17,7 @@ import { toast } from "sonner";
 export const Route = createFileRoute("/gantt")({
   head: () => ({
     meta: [
-      { title: "Gantt Timeline Sequencer — CapaSolve" },
+      { title: "Gantt Timeline Sequencer | CapaSolve" },
       {
         name: "description",
         content: "Finite-capacity machine workstation schedule & shift sequence Gantt timeline.",
@@ -115,7 +115,7 @@ function GanttPage() {
     try {
       toast.info("Computing finite capacity schedule...");
       await store.runScheduler();
-      toast.success("Schedule successfully optimized!");
+      toast.success("Schedule optimized.");
     } catch {
       toast.error("Failed to solve schedule.");
     }
@@ -182,7 +182,7 @@ function GanttPage() {
               onClick={() => {
                 store.runScheduler();
                 setCountdown(60);
-                toast.success("Schedule refreshed!");
+                toast.success("Schedule refreshed.");
               }}
               className="h-8 text-xs bg-slate-800 hover:bg-slate-750 text-slate-200 border-slate-700 cursor-pointer shadow-2xs gap-1"
             >

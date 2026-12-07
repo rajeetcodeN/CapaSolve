@@ -8,23 +8,25 @@ export interface PlanLimits {
   allowExportExcel: boolean;
 }
 
+// During the beta every workspace is on FREE and gets the full product. These limits only
+// protect the server from oversized solves.
 export const PLAN_TIERS: Record<string, PlanLimits> = {
   FREE: {
-    maxOrders: 50,
-    maxMachines: 4,
-    maxHorizonDays: 30,
-    solverTimeoutMs: 5000,
-    allowCustomShifts: false,
-    allowApiKeyAccess: false,
-    allowExportExcel: false,
-  },
-  PRO: {
-    maxOrders: 500,
-    maxMachines: 20,
+    maxOrders: 2000,
+    maxMachines: 100,
     maxHorizonDays: 365,
     solverTimeoutMs: 30000,
     allowCustomShifts: true,
-    allowApiKeyAccess: false,
+    allowApiKeyAccess: true,
+    allowExportExcel: true,
+  },
+  PRO: {
+    maxOrders: 2000,
+    maxMachines: 100,
+    maxHorizonDays: 365,
+    solverTimeoutMs: 30000,
+    allowCustomShifts: true,
+    allowApiKeyAccess: true,
     allowExportExcel: true,
   },
   ENTERPRISE: {
@@ -53,14 +55,14 @@ export function validateOptimizationPayload(
   if (orderCount > limits.maxOrders) {
     return {
       allowed: false,
-      reason: `Plan '${planName}' limit exceeded: Maximum allowed orders is ${limits.maxOrders}, but payload contained ${orderCount}. Please upgrade to Pro or Enterprise.`,
+      reason: `This workspace can schedule at most ${limits.maxOrders} orders at once; the request had ${orderCount}.`,
     };
   }
 
   if (machineCount > limits.maxMachines) {
     return {
       allowed: false,
-      reason: `Plan '${planName}' limit exceeded: Maximum allowed active machines is ${limits.maxMachines}, but payload contained ${machineCount}. Please upgrade to Pro or Enterprise.`,
+      reason: `This workspace can schedule at most ${limits.maxMachines} machines at once; the request had ${machineCount}.`,
     };
   }
 

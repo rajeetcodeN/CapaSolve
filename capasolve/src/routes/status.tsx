@@ -72,7 +72,6 @@ import {
   ArrowRight,
   MoreVertical,
   SlidersHorizontal,
-  GitBranch,
   ShieldCheck,
   Check,
   X,
@@ -85,7 +84,7 @@ import { QuickOverviewPopover } from "@/components/QuickOverviewPopover";
 export const Route = createFileRoute("/status")({
   head: () => ({
     meta: [
-      { title: "Production Schedule & Shop Floor Status — CapaSolve" },
+      { title: "Production Schedule & Shop Floor Status | CapaSolve" },
       {
         name: "description",
         content:
@@ -108,6 +107,7 @@ function ShopFloorStatusPage() {
     updateOrderPriority,
     addWorkOrder,
     loadDefaultCSV,
+    loadFromCSVText,
   } = useAppStore();
   const { language } = useTranslations();
 
@@ -119,28 +119,27 @@ function ShopFloorStatusPage() {
   const [isMaterialModalOpen, setIsMaterialModalOpen] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
 
-  // Dynamic Horizon Detection: Find the earliest scheduled order date so we never land on an empty month!
-  const defaultHorizonDate = useMemo(() => {
-    if (orders.length > 0) {
-      const timestamps = orders
-        .map((o) => parseSOPDate(o.sopStartDate, o.sopStartTime).getTime())
-        .filter((t) => !isNaN(t));
-      if (timestamps.length > 0) {
-        timestamps.sort((a, b) => a - b);
-        return new Date(timestamps[0]);
-      }
+  // Start on the earliest SOP date. Kept as a number so editing an order (priority, quantity)
+  // does not move the view; it only moves when the earliest date itself changes.
+  const defaultHorizonMs = useMemo(() => {
+    let min = Infinity;
+    for (const o of orders) {
+      const t = parseSOPDate(o.sopStartDate, o.sopStartTime).getTime();
+      if (!isNaN(t) && t < min) min = t;
     }
-    return new Date(2026, 5, 1); // June 1, 2026 (matching demo dataset)
+    return Number.isFinite(min) ? min : null;
   }, [orders]);
 
   // Date Navigation State
-  const [currentDate, setCurrentDate] = useState<Date>(() => defaultHorizonDate);
+  const [currentDate, setCurrentDate] = useState<Date>(() =>
+    defaultHorizonMs === null ? new Date() : new Date(defaultHorizonMs),
+  );
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
 
   useEffect(() => {
-    setCurrentDate(defaultHorizonDate);
-  }, [defaultHorizonDate]);
+    if (defaultHorizonMs !== null) setCurrentDate(new Date(defaultHorizonMs));
+  }, [defaultHorizonMs]);
 
   // Filter & Search states
   const [selectedMachine, setSelectedMachine] = useState<string>("ALL");
@@ -153,7 +152,9 @@ function ShopFloorStatusPage() {
   const [newStepId, setNewStepId] = useState("10");
   const [newMaterial, setNewMaterial] = useState("");
   const [newMachineId, setNewMachineId] = useState("");
-  const [newSopDate, setNewSopDate] = useState(() => formatDateStr(defaultHorizonDate));
+  const [newSopDate, setNewSopDate] = useState(() =>
+    formatDateStr(defaultHorizonMs === null ? new Date() : new Date(defaultHorizonMs)),
+  );
   const [newOrderQty, setNewOrderQty] = useState("500");
   const [newProcessText, setNewProcessText] = useState("");
   const [newSetupMins, setNewSetupMins] = useState("30");
@@ -162,7 +163,9 @@ function ShopFloorStatusPage() {
 
   // Modal states for Work Done logging
   const [isLogWorkDoneOpen, setIsLogWorkDoneOpen] = useState(false);
-  const [selectedProcessForLog, setSelectedProcessForLog] = useState<any>(null);
+  const [selectedProcessForLog, setSelectedProcessForLog] = useState<
+    (typeof enrichedProcesses)[number] | null
+  >(null);
   const [logCompletedQty, setLogCompletedQty] = useState("0");
   const [logScrapQty, setLogScrapQty] = useState("0");
   const [logNotes, setLogNotes] = useState("");
@@ -216,8 +219,9 @@ function ShopFloorStatusPage() {
       const executionStatus =
         proc.executionStatus || (proc.status === "SCHEDULED" ? "PLANNED" : "PLANNED");
       const completedQty = proc.completedQty || 0;
-      const orderQty = parentOrder?.orderQty || proc.baseQty * 100 || 500;
-      const completionPct = Math.min(100, Math.round((completedQty / orderQty) * 100));
+      const orderQty = parentOrder?.orderQty || 0;
+      const completionPct =
+        orderQty > 0 ? Math.min(100, Math.round((completedQty / orderQty) * 100)) : 0;
 
       const scheduledStart = proc.scheduledStart ? new Date(proc.scheduledStart) : null;
       const scheduledEnd = proc.scheduledEnd ? new Date(proc.scheduledEnd) : null;
@@ -233,14 +237,7 @@ function ShopFloorStatusPage() {
       ];
 
       // Priority derivation
-      let priority: OrderPriority = parentOrder?.priority || proc.priority || "Med";
-      if (!parentOrder?.priority && !proc.priority) {
-        if (orderQty >= 800 || executionStatus === "DELAYED") {
-          priority = "High";
-        } else if (orderQty <= 400 || executionStatus === "COMPLETED") {
-          priority = "Low";
-        }
-      }
+      const priority: OrderPriority = parentOrder?.priority || proc.priority || "Med";
 
       // Display clean WO code
       const displayWO = proc.orderId.startsWith("WO-") ? proc.orderId : `WO-${proc.orderId}`;
@@ -250,9 +247,9 @@ function ShopFloorStatusPage() {
       return {
         ...proc,
         displayWO,
-        material: parentOrder?.material || "MAT-STANDARD-SKU",
+        material: parentOrder?.material || "–",
         orderQty,
-        sopStartDate: parentOrder?.sopStartDate || "2026-07-27",
+        sopStartDate: parentOrder?.sopStartDate || "",
         machineName: machine?.name || proc.machineId,
         machineSubtitle: subtitle,
         executionStatus,
@@ -506,7 +503,7 @@ function ShopFloorStatusPage() {
   };
 
   const handleThisWeek = () => {
-    setCurrentDate(new Date(2026, 6, 27)); // Jul 27 2026
+    setCurrentDate(new Date());
   };
 
   // Monthly Calendar Matrix calculation (MRPeasy style)
@@ -572,7 +569,7 @@ function ShopFloorStatusPage() {
       manpowerUtilizationMin: Number(newManpower) || 1,
     });
 
-    toast.success(`Work Order ${newOrderId} added successfully!`);
+    toast.success(`Work order ${newOrderId} added.`);
     setIsAddOrderOpen(false);
     setNewOrderId("");
     setNewMaterial("");
@@ -580,7 +577,7 @@ function ShopFloorStatusPage() {
   };
 
   // Open Work Done Logger Modal
-  const handleOpenLogModal = (proc: any) => {
+  const handleOpenLogModal = (proc: (typeof enrichedProcesses)[number]) => {
     setSelectedProcessForLog(proc);
     setLogCompletedQty(String(proc.completedQty || 0));
     setLogScrapQty(String(proc.scrapQty || 0));
@@ -605,7 +602,7 @@ function ShopFloorStatusPage() {
 
     updateStepExecutionStatus(selectedProcessForLog.id, newStatus, completed, scrap, logNotes);
 
-    toast.success(`Progress saved for ${selectedProcessForLog.displayWO}!`);
+    toast.success(`Progress saved for ${selectedProcessForLog.displayWO}.`);
     setIsLogWorkDoneOpen(false);
     setSelectedProcessForLog(null);
   };
@@ -636,7 +633,7 @@ function ShopFloorStatusPage() {
       "Due Date": p.sopStartDate,
     }));
 
-    const csv = Papa.unparse(exportRows);
+    const csv = Papa.unparse(exportRows, { escapeFormulae: true });
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -645,7 +642,7 @@ function ShopFloorStatusPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success("Schedule exported successfully to CSV!");
+    toast.success("Exported to CSV.");
   };
 
   // CSV Import Trigger
@@ -655,20 +652,25 @@ function ShopFloorStatusPage() {
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (results) => {
-        try {
-          toast.success(`Imported ${results.data.length} rows successfully!`);
-        } catch (err) {
-          toast.error("Failed to parse CSV file format.");
-        }
-      },
-      error: () => toast.error("Error reading file."),
-    });
+    if (
+      !window.confirm(
+        "Importing replaces all current orders and steps with the contents of this file. Continue?",
+      )
+    ) {
+      return;
+    }
+    file
+      .text()
+      .then((text) => {
+        loadFromCSVText(text);
+        const count = useAppStore.getState().orders.length;
+        if (count === 0)
+          toast.error("No orders found. Check that the file uses the order CSV format.");
+        else toast.success(`Imported ${count} orders.`);
+      })
+      .catch(() => toast.error("Could not read the file."));
   };
 
   // Helper for priority pill styling (Subtle semantic colors)
@@ -811,7 +813,7 @@ function ShopFloorStatusPage() {
               setIsOptimizing(true);
               try {
                 await useAppStore.getState().runScheduler();
-                toast.success("Production schedule re-optimized successfully!");
+                toast.success("Schedule optimized.");
               } finally {
                 setIsOptimizing(false);
               }
@@ -906,7 +908,7 @@ function ShopFloorStatusPage() {
                       <SelectContent className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-md">
                         {uniqueMachines.map((m) => (
                           <SelectItem key={m.id} value={m.id} className="text-xs">
-                            {m.name} — {m.subtitle}
+                            {m.name} · {m.subtitle}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1087,13 +1089,6 @@ function ShopFloorStatusPage() {
 
         {/* Quick Links: What-if Sandbox & Machines */}
         <div className="flex items-center gap-2 pr-1 text-xs">
-          <Link
-            to="/sandbox"
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors"
-          >
-            <GitBranch className="h-3.5 w-3.5 text-slate-500" />
-            <span>What-If Sandbox</span>
-          </Link>
           <Link
             to="/machines"
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors"
@@ -1300,7 +1295,7 @@ function ShopFloorStatusPage() {
             <option value="ALL">All resources</option>
             {uniqueMachines.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name} — {m.subtitle}
+                {m.name} · {m.subtitle}
               </option>
             ))}
           </select>
@@ -1476,10 +1471,10 @@ function ShopFloorStatusPage() {
                     filteredProcesses.map((proc) => {
                       const startStr = proc.scheduledStart
                         ? `${proc.scheduledStart.getDate()} ${MONTH_NAMES_SHORT[proc.scheduledStart.getMonth()]} ${String(proc.scheduledStart.getHours()).padStart(2, "0")}:00`
-                        : "27 Jul 08:00";
+                        : "Not scheduled";
                       const endStr = proc.scheduledEnd
                         ? `${proc.scheduledEnd.getDate()} ${MONTH_NAMES_SHORT[proc.scheduledEnd.getMonth()]} ${String(proc.scheduledEnd.getHours()).padStart(2, "0")}:00`
-                        : "27 Jul 18:00";
+                        : "–";
 
                       return (
                         <TableRow
@@ -1759,7 +1754,7 @@ function ShopFloorStatusPage() {
 
                     {/* Multi-day Order Schedule Bars */}
                     <div className="space-y-1 flex-1 overflow-y-auto max-h-[100px]">
-                      {dayProcsList.map((proc: any) => {
+                      {dayProcsList.map((proc) => {
                         return (
                           <div
                             key={proc.id}
@@ -2016,7 +2011,7 @@ function ShopFloorStatusPage() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
               <Edit3 className="h-4 w-4 text-slate-500" />
-              Log Daily Progress — {selectedProcessForLog?.displayWO}
+              Log progress: {selectedProcessForLog?.displayWO}
             </DialogTitle>
           </DialogHeader>
 

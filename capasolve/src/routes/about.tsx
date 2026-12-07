@@ -2,21 +2,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useTranslations } from "@/lib/translations";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import {
-  Factory,
-  ShieldCheck,
-  Mail,
-  MapPin,
-  Phone,
-  Users,
-  Cpu,
-  Globe,
-} from "lucide-react";
+import { Factory, ShieldCheck, Mail, MapPin, Phone, Users, Cpu, Globe } from "lucide-react";
 
 export const Route = createFileRoute("/about")({
   head: () => ({
     meta: [
-      { title: "About Us — CapaSolve" },
+      { title: "About Us | CapaSolve" },
       { name: "description", content: "Learn more about CapaSolve, powered by Digital Biz Tech." },
     ],
   }),
@@ -28,23 +19,20 @@ function AboutPage() {
 
   return (
     <div className="flex-1 py-16 px-6 relative bg-gradient-to-b from-background via-muted/10 to-background">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
       <div className="max-w-4xl mx-auto space-y-16 relative z-10">
         {/* Header Section */}
         <div className="text-center space-y-4">
           <div className="flex justify-center">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold tracking-wider uppercase bg-primary/10 text-primary">
-              OUR MISSION
+              About
             </div>
           </div>
           <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-foreground">
             About CapaSolve
           </h1>
           <p className="text-muted-foreground max-w-2xl mx-auto text-sm md:text-base leading-relaxed">
-            CapaSolve is a next-generation manufacturing constraint scheduling and timeline
-            synchronization SaaS, engineered to eliminate shop floor bottlenecks and maximize OEE
-            (Overall Equipment Effectiveness).
+            CapaSolve schedules production orders across machines, setup technicians and shifts, so
+            planners can see capacity problems before they reach the shop floor.
           </p>
         </div>
 
@@ -52,12 +40,11 @@ function AboutPage() {
         <div className="grid md:grid-cols-2 gap-8 items-center pt-4">
           <div className="space-y-6 text-left">
             <div className="space-y-2">
-              <h2 className="text-2xl font-bold tracking-tight text-foreground">Corporate Core</h2>
+              <h2 className="text-2xl font-bold tracking-tight text-foreground">Who builds it</h2>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                CapaSolve is owned, developed, and maintained by **Digital Biz Tech**, a software
-                solutions firm based in Dublin, Ohio. We build industrial automation algorithms and
-                SaaS workflow platforms designed for medium-to-enterprise level manufacturing shop
-                floors.
+                CapaSolve is built and run by{" "}
+                <span className="font-semibold text-foreground">Digital Biz Tech</span>, a software
+                company in Dublin, Ohio.
               </p>
             </div>
 
@@ -90,12 +77,11 @@ function AboutPage() {
             </div>
 
             <Button asChild size="sm" className="cursor-pointer">
-              <Link to="/contact">Contact Our Team</Link>
+              <Link to="/contact">Contact us</Link>
             </Button>
           </div>
 
           <div className="relative flex justify-center">
-            <div className="absolute inset-0 bg-primary/10 rounded-2xl blur-xl pointer-events-none" />
             <img
               src="/digitalbiz_Logo.jpg"
               alt="Digital Biz Tech Logo"
@@ -106,45 +92,45 @@ function AboutPage() {
 
         {/* Core Values / Features */}
         <div className="space-y-6">
-          <h3 className="text-lg font-bold text-center text-foreground">
-            Why Factories Rely on Us
-          </h3>
+          <h3 className="text-lg font-bold text-center text-foreground">What it does</h3>
           <div className="grid sm:grid-cols-3 gap-6">
-            <Card className="border-border/60 bg-card/60 backdrop-blur-md shadow-xs">
+            <Card className="border-border/60 bg-card shadow-xs">
               <CardContent className="pt-6 space-y-3 text-left">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary w-fit">
                   <Cpu className="h-5 w-5" />
                 </div>
-                <h4 className="font-bold text-sm text-foreground">Constraint Solvers</h4>
+                <h4 className="font-bold text-sm text-foreground">Scheduling</h4>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Our advanced planning algorithm calculates setup times, machine availability, and
-                  operator capacities to optimize plans.
+                  The scheduler takes setup times, machine availability and operator hours into
+                  account when it builds a plan.
                 </p>
               </CardContent>
             </Card>
 
-            <Card className="border-border/60 bg-card/60 backdrop-blur-md shadow-xs">
+            <Card className="border-border/60 bg-card shadow-xs">
               <CardContent className="pt-6 space-y-3 text-left">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary w-fit">
                   <ShieldCheck className="h-5 w-5" />
                 </div>
-                <h4 className="font-bold text-sm text-foreground">Multi-Tenant Security</h4>
+                <h4 className="font-bold text-sm text-foreground">Separate company data</h4>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Built on top of Neon Row-Level Security (RLS) to guarantee complete data
-                  isolation and JWT verification on every save.
+                  Every request is checked against your signed-in session, and each company only
+                  reads and writes its own rows.{" "}
+                  <Link to="/security" className="text-primary hover:underline">
+                    How we protect data
+                  </Link>
                 </p>
               </CardContent>
             </Card>
 
-            <Card className="border-border/60 bg-card/60 backdrop-blur-md shadow-xs">
+            <Card className="border-border/60 bg-card shadow-xs">
               <CardContent className="pt-6 space-y-3 text-left">
                 <div className="p-3 bg-primary/10 rounded-xl text-primary w-fit">
                   <Users className="h-5 w-5" />
                 </div>
-                <h4 className="font-bold text-sm text-foreground">Built for Teams</h4>
+                <h4 className="font-bold text-sm text-foreground">Shared with your team</h4>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Seamlessly collaborate with OEE managers, production line schedulers, and setup
-                  technicians under a single interface.
+                  Planners, OEE managers and setup technicians work from the same schedule.
                 </p>
               </CardContent>
             </Card>

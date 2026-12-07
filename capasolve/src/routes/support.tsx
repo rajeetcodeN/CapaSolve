@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 export const Route = createFileRoute("/support")({
   head: () => ({
     meta: [
-      { title: "Support Center — CapaSolve" },
+      { title: "Support Center | CapaSolve" },
       { name: "description", content: "Get help from the CapaSolve support team." },
     ],
   }),
@@ -16,8 +16,6 @@ export const Route = createFileRoute("/support")({
 function SupportPage() {
   return (
     <div className="flex-1 py-16 px-6 relative bg-gradient-to-b from-background via-muted/10 to-background text-left">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
       <div className="max-w-3xl mx-auto space-y-8 relative z-10">
         <div className="space-y-3">
           <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-foreground">

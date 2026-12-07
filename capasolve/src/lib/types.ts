@@ -35,6 +35,15 @@ export interface Machine {
   machineGroupId: string;
 }
 
+/** Planned downtime of one machine, whole days from startDate to endDate inclusive (YYYY-MM-DD). */
+export interface MachineDowntime {
+  id: string;
+  machineId: string;
+  startDate: string;
+  endDate: string;
+  reason?: string;
+}
+
 /**
  * Sequence-dependent setup (changeover) rule between consecutive parts on a machine.
  * Implements SMED (Single-Minute Exchange of Die) optimization by defining transition times.
@@ -109,7 +118,7 @@ export interface ScrapEntry {
   loggedBy?: string;
 }
 
-export type MaterialReadiness = "READY" | "LOW_STOCK" | "SHORTAGE";
+export type MaterialReadiness = "READY" | "LOW_STOCK" | "SHORTAGE" | "UNTRACKED";
 
 export interface MaterialInventoryItem {
   id?: string;
@@ -224,6 +233,8 @@ export interface ScheduleResult {
   slots: ScheduleSlot[];
   /** Non-fatal scheduling warnings (e.g., bottleneck alerts, overdue orders, capacity spikes) */
   warnings: string[];
+  /** Copies of the input processes with the solver's machine, dates, status and setup time */
+  processes?: OrderProcess[];
   /** Changeover setup time saved via sequence optimization matrix in minutes */
   totalSetupMinutesSaved?: number;
   /** Total cumulative setup minutes required across all scheduled jobs */
@@ -241,7 +252,9 @@ export type ScenarioType =
   | "machine_stopped"
   | "resource_unavailable"
   | "shift_change"
-  | "rush_order";
+  | "rush_order"
+  /** Baseline / manually configured plan (not a generated what-if scenario). */
+  | "custom";
 
 export interface ScenarioConfig {
   type: ScenarioType;

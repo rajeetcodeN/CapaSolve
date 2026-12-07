@@ -10,13 +10,13 @@ import { toast } from "sonner";
 import { Factory, Eye, EyeOff } from "lucide-react";
 
 import { neonAuth } from "@/lib/neon-auth";
-import { neonDb } from "@/lib/neon";
 import { syncUserSession } from "@/lib/auth-service";
+import { getErrorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: "Sign In — CapaSolve" },
+      { title: "Sign In | CapaSolve" },
       { name: "description", content: "Access your CapaSolve SaaS manufacturing dashboard." },
     ],
   }),
@@ -26,7 +26,7 @@ export const Route = createFileRoute("/login")({
 function LoginPage() {
   const navigate = useNavigate();
   const { language } = useTranslations();
-  const { user, setRole, setUser, setOrganization } = useAppStore();
+  const { user } = useAppStore();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,33 +56,18 @@ function LoginPage() {
         return;
       }
 
-      setUser(authData.user as any);
-
-      // Sync and retrieve organization membership details (auto provisions if missing)
-      const syncedUser = await syncUserSession().catch(() => null);
+      // Load verified account + workspace from the server. A pending invitation from signup
+      // (email verification) is accepted inside syncUserSession.
+      const syncedUser = await syncUserSession(true);
       if (!syncedUser) {
-        const memberData = await neonDb.getUserOrganization(authData.user.id);
-        if (memberData) {
-          setOrganization({
-            id: memberData.org.id,
-            name: memberData.org.name || "Company",
-            plan: memberData.org.plan || "FREE",
-          });
-          setRole(memberData.role as any);
-        } else {
-          setOrganization({
-            id: `org-${authData.user.id.substring(0, 8)}`,
-            name: "Factory Workspace",
-            plan: "FREE",
-          });
-          setRole("ADMIN");
-        }
+        toast.error("Could not load your workspace. Please try again.");
+        return;
       }
 
       toast.success(language === "de" ? "Erfolgreich angemeldet!" : "Successfully signed in!");
       navigate({ to: "/dashboard" });
-    } catch (err: any) {
-      toast.error(err.message || "An unexpected error occurred.");
+    } catch (err) {
+      toast.error(getErrorMessage(err) || "An unexpected error occurred.");
     } finally {
       setLoading(false);
     }
@@ -199,8 +184,8 @@ function LoginPage() {
               try {
                 const { signInWithOAuthProvider } = await import("@/lib/auth-service");
                 await signInWithOAuthProvider("google");
-              } catch (err: any) {
-                toast.error(err.message || "Google authentication failed.");
+              } catch (err) {
+                toast.error(getErrorMessage(err) || "Google authentication failed.");
               }
             }}
           >

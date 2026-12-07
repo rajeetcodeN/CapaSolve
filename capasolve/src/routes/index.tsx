@@ -16,13 +16,12 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Zap,
 } from "lucide-react";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "CapaSolve — Modern Manufacturing Scheduling SaaS" },
+      { title: "CapaSolve | Production scheduling for job shops" },
       {
         name: "description",
         content:
@@ -57,53 +56,44 @@ function LandingPage() {
   // Calculations
   const weeklyHoursSaved = Math.round(machines * 2.2 + operators * 1.8);
   const annualSavings = Math.round(weeklyHoursSaved * 52 * 50); // $50/hr average labor/machine overhead
-  const oeeImprovement = (5 + machines * 0.15 + operators * 0.1).toFixed(1);
 
   // Copy dictionary
   const copy = {
     en: {
-      heroTag: "REVOLUTIONIZE FACTORY PLANNING",
-      heroTitle: "Optimize Manufacturing Schedules. Maximize Workstation OEE.",
+      heroTag: "Scheduling for job shops",
       heroSubtitle:
-        "Constraint-based resource planning designed for modern factories. Reduce setup bottlenecks, allocate technicians, and sync timelines in real-time.",
-      startFree: "Start Free Trial",
-      viewDemo: "Open Interactive Demo",
-      metricOEE: "Average OEE Improvement",
-      metricHours: "Planning Hours Saved / Wk",
-      metricROI: "Average ROI Payback",
-      featuresTitle: "Engineered for High-Mix, Low-Volume Production",
+        "Import your order list and CapaSolve plans it across machines, setup technicians and shifts. You see where capacity runs out before the week starts, and fix it on the Gantt chart.",
+      startFree: "Start free (beta)",
+      viewDemo: "Read the guide",
+      featuresTitle: "Built for high-mix, low-volume production",
       featuresSubtitle:
-        "CapaSolve automates the complex constraints of machine capacity, setup technician loading, and order sequences.",
-      featGantt: "Visual Gantt Scheduler",
+        "The scheduler accounts for machine capacity, who is free to do setups, and the order each job's steps must run in.",
+      featGantt: "Gantt scheduler",
       featGanttDesc:
         "Drag-and-drop process blocks across machines. Live collision alerts prevent double-booking.",
-      featOEE: "Performance & OEE Analytics",
+      featOEE: "OEE and analytics",
       featOEEDesc:
-        "Track setup vs machining times. Identify workstation bottlenecks before they stall production.",
-      featCap: "Daily Capacity Planner",
-      featCapDesc: "Set hourly limits on operator availability. Automatically load-balance shifts.",
-      featCloud: "Neon Cloud Sync",
-      featCloudDesc:
-        "Safeguard scheduling states. Save, load, and share production plans across workstations.",
-      featAccess: "Role-Based Access Control",
-      featAccessDesc:
-        "Segregate accounts. Developers modify plans, admins manage billing/team, and guests view read-only charts.",
-      featExcel: "Instant CSV/Excel Processing",
-      featExcelDesc:
-        "Directly import standard process sheets. Confirmed formulas compute durations instantly.",
-      roiTitle: "Calculate Your ROI with CapaSolve",
+        "Compare setup time with machining time per workstation and find the machine that holds up the line.",
+      featCap: "Daily capacity planner",
+      featCapDesc: "Set how many operator hours each shift has. The plan spreads work to fit them.",
+      featCloud: "Saved plans",
+      featCloudDesc: "Save a schedule, reload it later, and share it with the rest of your team.",
+      featAccess: "Roles",
+      featAccessDesc: "Developers edit plans, admins manage the team, and guests can only view.",
+      featExcel: "CSV and Excel import",
+      featExcelDesc: "Import your existing process sheets. Durations are calculated on import.",
+      roiTitle: "Rough savings estimate",
       roiSubtitle:
-        "Input your factory size to estimate potential time savings and annual financial impact.",
-      roiMachines: "Number of Active Machines",
-      roiOperators: "Number of Operators per Shift",
-      roiSavedHours: "Weekly Planning Hours Saved",
-      roiSavedMoney: "Estimated Annual Savings",
-      roiOEE: "Projected OEE Increase",
+        "Move the sliders to match your shop. This is a planning estimate, not a measured result.",
+      roiMachines: "Active machines",
+      roiOperators: "Operators per shift",
+      roiSavedHours: "Planning hours saved per week",
+      roiSavedMoney: "Estimated yearly savings",
       roiDisclaimer:
-        "Estimates are based on average customer metrics: $50/hour internal overhead rate and 30% planning efficiency gains.",
-      ctaTitle: "Ready to eliminate scheduling bottlenecks?",
+        "Assumes 2.2 planning hours saved per machine and 1.8 per operator each week, at $50 per hour. Your numbers will differ.",
+      ctaTitle: "Put next week's orders into a real schedule",
       ctaSubtitle:
-        "Create a free trial account, select your role (Admin or Developer), and begin optimizing your timelines in under 5 minutes.",
+        "Create an account, import your orders, and see the first plan in a few minutes.",
     },
   };
 
@@ -113,22 +103,15 @@ function LandingPage() {
     <div className="flex flex-col min-h-screen">
       {/* Hero Section */}
       <section className="relative overflow-hidden py-24 px-6 border-b border-border/40 bg-gradient-to-b from-primary/5 via-background to-background">
-        {/* Subtle background glow elements */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[300px] bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
         <div className="mx-auto max-w-[1400px] grid md:grid-cols-2 gap-12 items-center relative z-10">
           {/* Hero Content */}
           <div className="space-y-6 text-left">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold tracking-wider uppercase bg-primary/10 text-primary border border-primary/20 animate-pulse-subtle">
-              <Zap className="h-3.5 w-3.5 text-amber-500" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold tracking-wider uppercase bg-primary/10 text-primary border border-primary/20 ">
               {str.heroTag}
             </div>
 
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.1] text-foreground">
-              Optimize Manufacturing Schedules.{" "}
-              <span className="bg-gradient-to-r from-primary via-blue-500 to-indigo-500 bg-clip-text text-transparent">
-                Maximize OEE.
-              </span>
+              Plan machines, setups and shifts in one schedule.
             </h1>
 
             <p className="text-base sm:text-lg text-muted-foreground leading-relaxed max-w-xl">
@@ -151,7 +134,7 @@ function LandingPage() {
                 variant="outline"
                 className="cursor-pointer font-bold border-border/80 hover:bg-accent"
               >
-                <Link to="/dashboard">{str.viewDemo}</Link>
+                <Link to="/documentation">{str.viewDemo}</Link>
               </Button>
             </div>
 
@@ -159,15 +142,15 @@ function LandingPage() {
             <div className="pt-6 border-t border-border/40 flex flex-wrap gap-6 text-xs text-muted-foreground">
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                <span>No Credit Card Required</span>
+                <span>No credit card</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                <span>30-Day Free Trial</span>
+                <span>Free during the beta</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                <span>Instant Setup</span>
+                <span>Imports CSV and Excel</span>
               </div>
             </div>
           </div>
@@ -175,8 +158,6 @@ function LandingPage() {
           {/* Glassmorphic Live Interactive Dashboard Mockup */}
           <div className="relative flex justify-center">
             <div className="w-full max-w-xl border border-border/80 rounded-2xl bg-card/80 backdrop-blur-md shadow-2xl p-5 space-y-4 text-left relative overflow-hidden group hover:border-primary/50 transition-all duration-500">
-              <div className="absolute -right-16 -top-16 w-40 h-40 bg-primary/20 rounded-full blur-3xl group-hover:bg-primary/30 transition-colors" />
-
               {/* Window Header */}
               <div className="flex items-center justify-between border-b border-border/40 pb-3">
                 <div className="flex items-center gap-1.5">
@@ -185,7 +166,6 @@ function LandingPage() {
                   <span className="w-3 h-3 rounded-full bg-green-500/80" />
                 </div>
                 <div className="text-[10px] text-muted-foreground font-mono bg-muted px-2.5 py-0.5 rounded border border-border/40 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
                   capasolve-app://production-gantt
                 </div>
               </div>
@@ -256,36 +236,6 @@ function LandingPage() {
         </div>
       </section>
 
-      {/* Key Metrics Banner */}
-      <section className="py-12 px-6 border-b border-border/40 bg-muted/30">
-        <div className="mx-auto max-w-[1400px] grid grid-cols-1 sm:grid-cols-3 gap-8 text-center">
-          <div className="space-y-1">
-            <div className="text-3xl md:text-5xl font-extrabold text-primary tracking-tight font-mono">
-              +{oeeImprovement}%
-            </div>
-            <div className="text-xs uppercase font-bold tracking-wider text-muted-foreground">
-              {str.metricOEE}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="text-3xl md:text-5xl font-extrabold text-primary tracking-tight font-mono">
-              {weeklyHoursSaved} hrs
-            </div>
-            <div className="text-xs uppercase font-bold tracking-wider text-muted-foreground">
-              {str.metricHours}
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="text-3xl md:text-5xl font-extrabold text-primary tracking-tight font-mono">
-              &lt; 3 Months
-            </div>
-            <div className="text-xs uppercase font-bold tracking-wider text-muted-foreground">
-              {str.metricROI}
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Features Grid Section */}
       <section id="features" className="py-24 px-6 border-b border-border/40">
         <div className="mx-auto max-w-[1400px] text-center space-y-16">
@@ -344,8 +294,6 @@ function LandingPage() {
           </div>
 
           <div className="grid md:grid-cols-2 gap-12 items-center bg-card border border-border/80 p-8 rounded-2xl shadow-xl text-left relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-2xl" />
-
             {/* Input Controls */}
             <div className="space-y-6">
               <div className="space-y-3">
@@ -401,14 +349,6 @@ function LandingPage() {
                   ~{weeklyHoursSaved} hrs / wk
                 </div>
               </div>
-              <div className="space-y-1">
-                <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
-                  {str.roiOEE}
-                </span>
-                <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono">
-                  +{oeeImprovement}%
-                </div>
-              </div>
               <div className="col-span-1 sm:col-span-2 space-y-1 pt-4 border-t border-border/40">
                 <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">
                   {str.roiSavedMoney}
@@ -427,8 +367,6 @@ function LandingPage() {
 
       {/* CTA Conversion Banner */}
       <section className="py-24 px-6 bg-primary text-primary-foreground text-center relative overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(255,255,255,0.15)_0%,transparent_70%)]" />
-
         <div className="mx-auto max-w-3xl space-y-6 relative z-10">
           <h2 className="text-3xl md:text-5xl font-extrabold tracking-tight">{str.ctaTitle}</h2>
           <p className="text-primary-foreground/80 max-w-xl mx-auto text-sm md:text-base leading-relaxed">
@@ -449,7 +387,7 @@ function LandingPage() {
               variant="outline"
               className="cursor-pointer font-bold border-primary-foreground/40 bg-transparent hover:bg-white/10 hover:text-white text-primary-foreground"
             >
-              <Link to="/dashboard">{str.viewDemo}</Link>
+              <Link to="/documentation">{str.viewDemo}</Link>
             </Button>
           </div>
         </div>

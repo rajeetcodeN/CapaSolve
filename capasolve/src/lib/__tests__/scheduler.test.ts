@@ -65,9 +65,9 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
     }
 
     // Verify process start and end are populated
-    expect(processes[0].scheduledStart).toBeTruthy();
-    expect(processes[0].scheduledEnd).toBeTruthy();
-    expect(processes[0].status).toBe("SCHEDULED");
+    expect(result.processes![0].scheduledStart).toBeTruthy();
+    expect(result.processes![0].scheduledEnd).toBeTruthy();
+    expect(result.processes![0].status).toBe("SCHEDULED");
   });
 
   it("prioritizes Urgent orders over Low priority orders when competing for the same machine", () => {
@@ -131,10 +131,10 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
       },
     ];
 
-    generateSchedule(orders, processes, sampleMachines, "full");
+    const scheduled = generateSchedule(orders, processes, sampleMachines, "full").processes!;
 
-    const urgentStart = new Date(processes[1].scheduledStart!).getTime();
-    const lowStart = new Date(processes[0].scheduledStart!).getTime();
+    const urgentStart = new Date(scheduled[1].scheduledStart!).getTime();
+    const lowStart = new Date(scheduled[0].scheduledStart!).getTime();
 
     // Urgent order should start earlier or equal to Low order
     expect(urgentStart).toBeLessThanOrEqual(lowStart);
@@ -223,10 +223,10 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
       },
     ];
 
-    generateSchedule(orders, processes, sampleMachines, "full", true);
+    const scheduled = generateSchedule(orders, processes, sampleMachines, "full", true).processes!;
 
-    const step10End = new Date(processes[0].scheduledEnd!).getTime();
-    const step20Start = new Date(processes[1].scheduledStart!).getTime();
+    const step10End = new Date(scheduled[0].scheduledEnd!).getTime();
+    const step20Start = new Date(scheduled[1].scheduledStart!).getTime();
 
     // Step 20 must start at or after Step 10 completes
     expect(step20Start).toBeGreaterThanOrEqual(step10End);
@@ -293,7 +293,7 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
 
     expect(result.slots).toBeDefined();
     // Verify solver handled downtime without throwing
-    expect(processes[0].status).toBe("SCHEDULED");
+    expect(result.processes![0].status).toBe("SCHEDULED");
   });
 
   it("optimizes setup times via setup matrix sequence auto-clustering", () => {
@@ -479,7 +479,7 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
     ];
 
     // Run scheduler with 1 FTE setter capacity (100)
-    generateSchedule(
+    const scheduled = generateSchedule(
       orders,
       processes,
       sampleMachines,
@@ -491,10 +491,10 @@ describe("CapaSolve Finite Capacity Scheduler", () => {
       {},
       100,
       200,
-    );
+    ).processes!;
 
-    const start1 = new Date(processes[0].scheduledStart!).getTime();
-    const start2 = new Date(processes[1].scheduledStart!).getTime();
+    const start1 = new Date(scheduled[0].scheduledStart!).getTime();
+    const start2 = new Date(scheduled[1].scheduledStart!).getTime();
 
     // Although both machines are completely idle and free at 08:00,
     // they cannot start setup at the exact same hour because there is only 1 setter!

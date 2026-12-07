@@ -13,7 +13,7 @@ import MarketingLayout from "@/components/MarketingLayout";
 export const Route = createFileRoute("/contact")({
   head: () => ({
     meta: [
-      { title: "Contact Us — CapaSolve" },
+      { title: "Contact Us | CapaSolve" },
       { name: "description", content: "Get in touch with CapaSolve support and sales team." },
     ],
   }),
@@ -26,7 +26,6 @@ function ContactPage() {
   const [email, setEmail] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
-  const [sending, setSending] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,25 +33,20 @@ function ContactPage() {
       toast.error("Please fill in all required fields.");
       return;
     }
-    setSending(true);
-    setTimeout(() => {
-      toast.success(
-        language === "de"
-          ? "Nachricht erfolgreich gesendet! Unser Team wird sich in Kürze bei Ihnen melden."
-          : "Message sent successfully! Our team will contact you shortly.",
-      );
-      setName("");
-      setEmail("");
-      setSubject("");
-      setMessage("");
-      setSending(false);
-    }, 1000);
+    // There is no message backend yet, so the form hands the message to the visitor's email app.
+    const body = `${message}\n\n${name}\n${email}`;
+    const mailSubject =
+      subject || (language === "de" ? "Anfrage zu CapaSolve" : "CapaSolve enquiry");
+    window.location.href = `mailto:info@digitalbiz.tech?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(body)}`;
+    toast.info(
+      language === "de"
+        ? "Ihr E-Mail-Programm wurde mit der Nachricht geöffnet. Bitte senden Sie sie dort ab."
+        : "Your email app has opened with this message. Send it from there.",
+    );
   };
 
   return (
     <div className="flex-1 py-16 px-6 relative bg-gradient-to-b from-background via-muted/10 to-background">
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-
       <div className="max-w-5xl mx-auto space-y-12 relative z-10">
         <div className="text-center space-y-4">
           <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-foreground">
@@ -200,11 +194,11 @@ function ContactPage() {
 
                   <Button
                     type="submit"
-                    disabled={sending}
+
                     className="w-full text-xs h-10 gap-2 cursor-pointer"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {sending ? "Sending Message..." : "Send Message"}
+                    {language === "de" ? "In E-Mail öffnen" : "Open in email app"}
                   </Button>
                 </form>
               </CardContent>

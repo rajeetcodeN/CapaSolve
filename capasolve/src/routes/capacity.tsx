@@ -14,7 +14,37 @@ import {
 } from "@/components/ui/select";
 import { useAppStore } from "@/lib/store";
 import { useTranslations } from "@/lib/translations";
-import { SHIFT_1_START, SHIFT_1_END, SHIFT_2_END, WORKING_HOURS_PER_DAY } from "@/lib/types";
+import {
+  SHIFT_1_START,
+  SHIFT_1_END,
+  SHIFT_2_END,
+  WORKING_HOURS_PER_DAY,
+  type Machine,
+} from "@/lib/types";
+
+interface CapacityBreakdownItem {
+  orderCode: string;
+  stepId: number | string;
+  machineId: string;
+  minutesUsed: number;
+  pct: number;
+}
+
+interface CapacityDataPoint {
+  hourLabel: string;
+  setterLimitPct: number;
+  operatorLimitPct: number;
+  operatorBreakdown: CapacityBreakdownItem[];
+  setterBreakdown: CapacityBreakdownItem[];
+  /** Per-machine series: operatorScheduledPct_<id> / setterScheduledPct_<id> */
+  [series: string]: string | number | CapacityBreakdownItem[];
+}
+
+interface CapacityTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload: CapacityDataPoint }>;
+  label?: string | number;
+}
 import { parseSOPDate } from "@/lib/scheduler";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -54,13 +84,13 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-import { formatDateStr, getWorkingHoursBetween } from "@/lib/dateUtils";
+import { formatDateStr, getWorkingHoursBetween, planStartDate } from "@/lib/dateUtils";
 import { ScheduleLegend } from "@/components/common/ScheduleLegend";
 
 export const Route = createFileRoute("/capacity")({
   head: () => ({
     meta: [
-      { title: "Capacity Planner — CapaSolve" },
+      { title: "Capacity Planner | CapaSolve" },
       {
         name: "description",
         content: "Dedicated daily capacity settings and resource summary dashboard.",
@@ -84,6 +114,8 @@ function CapacityPage() {
     loadDefaultCSV,
     optimizationMode,
     dailyCapacities,
+    globalSetterCapacity,
+    globalOperatorCapacity,
     allowProcessOverlap,
     allowSopOverride,
     maxUtilizeResources,
@@ -92,7 +124,7 @@ function CapacityPage() {
   } = store;
 
   // Wrapped actions that enforce role permission:
-  const checkDev = <T extends (...args: any[]) => any>(action: T, errorMsg: string): T => {
+  const checkDev = <T extends (...args: never[]) => unknown>(action: T, errorMsg: string): T => {
     return ((...args: Parameters<T>) => {
       if (role !== "DEVELOPER" && role !== "ADMIN") {
         toast.error(`Access Denied: ${errorMsg}`);
@@ -140,9 +172,12 @@ function CapacityPage() {
       : optimizationMode;
 
   // Selected Date State
-  const [selectedDateStr, setSelectedDateStr] = useState<string>("2026-06-01");
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [currentMonth, setCurrentMonth] = useState<number>(5); // 0-indexed: 5 = June
+  const [initialViewDate] = useState(() => planStartDate(useAppStore.getState().processes));
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
+    formatDateStr(initialViewDate),
+  );
+  const [currentYear, setCurrentYear] = useState<number>(initialViewDate.getFullYear());
+  const [currentMonth, setCurrentMonth] = useState<number>(initialViewDate.getMonth());
   const [chartRole, setChartRole] = useState<"operator" | "setter">("operator");
   const [chartMachineFilter, setChartMachineFilter] = useState<string>("ALL");
   const [showCapLimitLine, setShowCapLimitLine] = useState<boolean>(true);
@@ -157,7 +192,7 @@ function CapacityPage() {
     return machines.filter((m) => m.id === chartMachineFilter);
   }, [machines, chartMachineFilter]);
 
-  const getMachineLabel = (m: any, isSetup = false) => {
+  const getMachineLabel = (m: Pick<Machine, "id" | "name">, isSetup = false) => {
     const machineWord = language === "de" ? "Maschine" : "Machine";
     const baseLabel = `${machineWord} ${m.name || m.id}`;
     return isSetup ? `${baseLabel} (${language === "de" ? "Rüsten" : "Setup"})` : baseLabel;
@@ -232,17 +267,22 @@ function CapacityPage() {
     if (!dragProcessId) return;
 
     updateSlotSchedule(dragProcessId, targetMachineId, selectedDateStr, hourStart);
-    toast.success(`Rescheduled step successfully to machine ${targetMachineId}!`);
+    toast.success(`Step moved to machine ${targetMachineId}.`);
   };
 
   // Day calculations
   const dayCap = useMemo(() => {
     const raw = dailyCapacities?.[selectedDateStr];
     return {
-      setter: typeof raw?.setter === "number" && !isNaN(raw.setter) ? raw.setter : 100,
-      process: typeof raw?.process === "number" && !isNaN(raw.process) ? raw.process : 100,
+      // Same fallback as the solver: days without an override use the global capacities.
+      setter:
+        typeof raw?.setter === "number" && !isNaN(raw.setter) ? raw.setter : globalSetterCapacity,
+      process:
+        typeof raw?.process === "number" && !isNaN(raw.process)
+          ? raw.process
+          : globalOperatorCapacity,
     };
-  }, [dailyCapacities, selectedDateStr]);
+  }, [dailyCapacities, selectedDateStr, globalSetterCapacity, globalOperatorCapacity]);
 
   const sopOrdersForSelectedDay = useMemo(() => {
     return orders.filter((order) => {
@@ -389,8 +429,8 @@ function CapacityPage() {
     for (let hIdx = 0; hIdx < WORKING_HOURS_PER_DAY; hIdx++) {
       const hr = SHIFT_1_START + hIdx;
 
-      const operatorBreakdown: any[] = [];
-      const setterBreakdown: any[] = [];
+      const operatorBreakdown: CapacityBreakdownItem[] = [];
+      const setterBreakdown: CapacityBreakdownItem[] = [];
 
       const operatorMinutesByMachine: Record<string, number> = {};
       const setterMinutesByMachine: Record<string, number> = {};
@@ -436,7 +476,7 @@ function CapacityPage() {
         }
       });
 
-      const dataPoint: any = {
+      const dataPoint: CapacityDataPoint = {
         hourLabel: `${String(hr).padStart(2, "0")}:00`,
         setterLimitPct: dayCap.setter,
         operatorLimitPct: dayCap.process,
@@ -519,7 +559,7 @@ function CapacityPage() {
     return { rSum, mSum, pSum };
   };
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
+  const CustomTooltip = ({ active, payload, label }: CapacityTooltipProps) => {
     if (active && payload && payload.length) {
       const data = payload[0].payload;
       const isOperator = chartRole === "operator";
@@ -527,7 +567,7 @@ function CapacityPage() {
       const breakdown = isOperator ? data.operatorBreakdown : data.setterBreakdown;
 
       let totalLoad = 0;
-      breakdown.forEach((item: any) => {
+      breakdown.forEach((item) => {
         totalLoad += item.pct;
       });
 
@@ -547,7 +587,7 @@ function CapacityPage() {
                 Process Breakdown:
               </p>
               <div className="max-h-[150px] overflow-y-auto space-y-2 pr-1">
-                {breakdown.map((item: any, idx: number) => (
+                {breakdown.map((item, idx) => (
                   <div
                     key={idx}
                     className="flex flex-col border-b border-border/10 pb-1.5 last:border-0 last:pb-0 last:border-none"
@@ -784,8 +824,8 @@ function CapacityPage() {
                     const isHoliday = e.target.checked;
                     setDailyCapacity(selectedDateStr, {
                       isHoliday,
-                      setter: isHoliday ? 0 : 100,
-                      process: isHoliday ? 0 : 100,
+                      setter: isHoliday ? 0 : globalSetterCapacity,
+                      process: isHoliday ? 0 : globalOperatorCapacity,
                     });
                     toast.success(
                       isHoliday
@@ -817,20 +857,11 @@ function CapacityPage() {
                   <span className="font-mono font-bold text-primary">{dayCap.setter}%</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Input
+                  <CapacityPctInput
                     id="setter-limit-in"
-                    type="number"
-                    min={0}
-                    max={1000}
-                    step={10}
                     value={dayCap.setter}
                     disabled={!!dailyCapacities?.[selectedDateStr]?.isHoliday}
-                    onChange={(e) =>
-                      setDailyCapacity(selectedDateStr, {
-                        setter: Math.max(0, parseInt(e.target.value) || 0),
-                      })
-                    }
-                    className="h-8 text-xs font-mono w-[90px]"
+                    onCommit={(v) => setDailyCapacity(selectedDateStr, { setter: v })}
                   />
                   <span className="text-xs font-bold text-muted-foreground font-mono">%</span>
                 </div>
@@ -852,20 +883,11 @@ function CapacityPage() {
                   <span className="font-mono font-bold text-primary">{dayCap.process}%</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Input
+                  <CapacityPctInput
                     id="operator-limit-in"
-                    type="number"
-                    min={0}
-                    max={1000}
-                    step={10}
                     value={dayCap.process}
                     disabled={!!dailyCapacities?.[selectedDateStr]?.isHoliday}
-                    onChange={(e) =>
-                      setDailyCapacity(selectedDateStr, {
-                        process: Math.max(0, parseInt(e.target.value) || 0),
-                      })
-                    }
-                    className="h-8 text-xs font-mono w-[90px]"
+                    onCommit={(v) => setDailyCapacity(selectedDateStr, { process: v })}
                   />
                   <span className="text-xs font-bold text-muted-foreground font-mono">%</span>
                 </div>
@@ -976,7 +998,7 @@ function CapacityPage() {
                     key={mode}
                     onClick={() => {
                       setOptimizationMode(mode);
-                      toast.success(`Regenerating in ${mode} optimization mode!`);
+                      toast.success(`Rescheduling in ${mode} mode.`);
                     }}
                     className={cn(
                       "flex-1 py-1 rounded text-[10px] font-bold cursor-pointer transition-all uppercase",
@@ -2007,7 +2029,7 @@ function CapacityPage() {
                       variant={currentExecStatus === "IN_PROGRESS" ? "default" : "outline"}
                       onClick={() => {
                         store.updateStepExecutionStatus(selectedProcess.id, "IN_PROGRESS");
-                        toast.success("Operation dispatched: RUNNING on shop floor!");
+                        toast.success("Operation started.");
                       }}
                       className={cn(
                         "cursor-pointer text-[11px] h-8 px-1.5 gap-1 font-semibold",
@@ -2045,7 +2067,7 @@ function CapacityPage() {
                       variant={currentExecStatus === "COMPLETED" ? "default" : "outline"}
                       onClick={() => {
                         store.updateStepExecutionStatus(selectedProcess.id, "COMPLETED", orderQty);
-                        toast.success("Operation marked DONE!");
+                        toast.success("Operation marked done.");
                       }}
                       className={cn(
                         "cursor-pointer text-[11px] h-8 px-1.5 gap-1 font-semibold",
@@ -2207,13 +2229,14 @@ function CapacityPage() {
                       value={selectedProcess.machineId}
                       onValueChange={(val) => {
                         const startD = new Date(selectedProcess.scheduledStart!);
+                        // Keep the step on its own day; only the machine changes.
                         updateSlotSchedule(
                           selectedProcess.id,
                           val,
-                          selectedDateStr,
+                          formatDateStr(startD),
                           startD.getHours(),
                         );
-                        toast.success("Updated assigned machine!");
+                        toast.success("Machine changed.");
                       }}
                     >
                       <SelectTrigger className="h-9 cursor-pointer">
@@ -2243,7 +2266,7 @@ function CapacityPage() {
                             e.target.value,
                             startD.getHours(),
                           );
-                          toast.success("Rescheduled start date!");
+                          toast.success("Start date changed.");
                         }}
                         className="h-9"
                       />
@@ -2261,10 +2284,10 @@ function CapacityPage() {
                           updateSlotSchedule(
                             selectedProcess.id,
                             selectedProcess.machineId,
-                            selectedDateStr,
+                            formatDateStr(startD),
                             val,
                           );
-                          toast.success("Rescheduled start hour!");
+                          toast.success("Start hour changed.");
                         }}
                         className="h-9 font-mono"
                       />
@@ -2282,7 +2305,7 @@ function CapacityPage() {
                     onClick={() => {
                       resetProcessToAuto(selectedProcess.id);
                       setSelectedProcessId(null);
-                      toast.success("Reset process to automatic scheduling!");
+                      toast.success("Step returned to automatic scheduling.");
                     }}
                     className="w-full border-destructive/30 hover:bg-destructive/10 text-destructive text-xs font-semibold h-9 cursor-pointer"
                   >
@@ -2302,5 +2325,49 @@ function CapacityPage() {
           );
         })()}
     </div>
+  );
+}
+
+/**
+ * Percentage input that only commits a valid number, after typing pauses, so the solver does not
+ * rerun on every keystroke and an empty field is never treated as 0%.
+ */
+function CapacityPctInput({
+  id,
+  value,
+  disabled,
+  onCommit,
+}: {
+  id: string;
+  value: number;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+
+  useEffect(() => setDraft(String(value)), [value]);
+
+  useEffect(() => {
+    const parsed = Number(draft);
+    if (draft.trim() === "" || !Number.isFinite(parsed) || parsed === value) return;
+    const timer = setTimeout(() => onCommit(Math.min(1000, Math.max(0, Math.round(parsed)))), 600);
+    return () => clearTimeout(timer);
+  }, [draft, value, onCommit]);
+
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={0}
+      max={1000}
+      step={10}
+      value={draft}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft.trim() === "" || !Number.isFinite(Number(draft))) setDraft(String(value));
+      }}
+      className="h-8 text-xs font-mono w-[90px]"
+    />
   );
 }
